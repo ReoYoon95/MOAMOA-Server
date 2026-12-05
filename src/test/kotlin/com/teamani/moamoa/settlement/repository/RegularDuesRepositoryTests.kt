@@ -8,7 +8,9 @@ import com.teamani.moamoa.member.repository.MemberRepository
 import com.teamani.moamoa.settlement.entity.CycleType
 import com.teamani.moamoa.settlement.entity.RegularDues
 import com.teamani.moamoa.settlement.entity.Settlement
+import com.teamani.moamoa.settlement.entity.SettlementType
 import com.teamani.moamoa.settlement.service.RegularDuesService
+import com.teamani.moamoa.settlement.service.SettlementService
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldContainExactly
@@ -40,6 +42,9 @@ class RegularDuesRepositoryTests : BehaviorSpec() {
 
     @Autowired
     lateinit var regularDuesService: RegularDuesService
+
+    @Autowired
+    lateinit var settlementService: SettlementService
 
     @Autowired
     lateinit var meetingRepository: MeetingRepository
@@ -132,6 +137,10 @@ class RegularDuesRepositoryTests : BehaviorSpec() {
                 Then("정기 회비는 삭제되고 회차 정산은 연결만 해제된 채 남는다") {
                     regularDuesRepository.findById(duesId).isPresent shouldBe false
                     settlementRepository.findById(billedId).orElseThrow().regularDuesId.shouldBeNull()
+                }
+
+                Then("연결이 풀려도 정산 상세(4-3)의 정산 종류는 정기 회비 회차 정산이다") {
+                    settlementService.getSettlement(meetingId, ADMIN_USER_ID, billedId).settlementType shouldBe SettlementType.REGULAR_DUES
                 }
             }
         }

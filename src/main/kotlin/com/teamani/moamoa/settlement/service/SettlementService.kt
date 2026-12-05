@@ -25,6 +25,7 @@ import com.teamani.moamoa.settlement.entity.PaymentStatus
 import com.teamani.moamoa.settlement.entity.Settlement
 import com.teamani.moamoa.settlement.entity.SettlementMember
 import com.teamani.moamoa.settlement.entity.SettlementStatus
+import com.teamani.moamoa.settlement.entity.SettlementType
 import com.teamani.moamoa.settlement.repository.SettlementMemberRepository
 import com.teamani.moamoa.settlement.repository.SettlementRepository
 import com.teamani.moamoa.user.repository.AppUserRepository
@@ -175,6 +176,8 @@ class SettlementService(
             accountHolder = settlement.accountHolder,
             dueAt = settlement.dueAt.withOffsetSameInstant(KST),
             status = settlement.status,
+            // 회차 정산 판단은 청구 회차 기준일로 (정기 회비를 삭제해 연결이 풀려도 회차 정산으로 유지)
+            settlementType = if (settlement.billingPeriod != null) SettlementType.REGULAR_DUES else SettlementType.GENERAL,
             noticeId = settlement.noticeId,
             canceledAt = settlement.canceledAt?.withOffsetSameInstant(KST),
             cancelReason = settlement.cancelReason,

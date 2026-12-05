@@ -16,6 +16,7 @@ import com.teamani.moamoa.settlement.entity.PaymentStatus
 import com.teamani.moamoa.settlement.entity.Settlement
 import com.teamani.moamoa.settlement.entity.SettlementMember
 import com.teamani.moamoa.settlement.entity.SettlementStatus
+import com.teamani.moamoa.settlement.entity.SettlementType
 import com.teamani.moamoa.settlement.repository.SettlementMemberRepository
 import com.teamani.moamoa.settlement.repository.SettlementRepository
 import com.teamani.moamoa.user.entity.AppUser
@@ -412,7 +413,8 @@ class SettlementServiceTests : BehaviorSpec({
         When("getSettlement 메서드를 호출하면") {
             val response = settlementService.getSettlement(1L, 1L, 40L)
 
-            Then("내 납부 정보, 상태별 요약, 연결 일정, 구성원별 납부 목록(이름 포함)을 반환한다") {
+            Then("내 납부 정보, 상태별 요약, 연결 일정, 구성원별 납부 목록(이름 포함)과 일반 정산 종류를 반환한다") {
+                response.settlementType shouldBe SettlementType.GENERAL
                 val myPayment = response.myPayment.shouldNotBeNull()
                 myPayment.paymentId shouldBe 81L
                 myPayment.status shouldBe PaymentStatus.PENDING

@@ -2,6 +2,7 @@ package com.teamani.moamoa.settlement.dto
 
 import com.teamani.moamoa.settlement.entity.PaymentStatus
 import com.teamani.moamoa.settlement.entity.SettlementStatus
+import com.teamani.moamoa.settlement.entity.SettlementType
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.NotNull
@@ -90,6 +91,8 @@ data class SettlementDetailResponse(
     val accountHolder: String,
     val dueAt: OffsetDateTime,
     val status: SettlementStatus,
+    // 정산 종류 (일반 정산 / 정기 회비 회차 정산), 정산 수정(4-11) 제한이 달라 앱이 구분할 때 사용
+    val settlementType: SettlementType,
     val noticeId: Long?,
     // 취소 일시·사유 (취소되지 않았거나 사유 없이 취소하면 null)
     val canceledAt: OffsetDateTime?,
