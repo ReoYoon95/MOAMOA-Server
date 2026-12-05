@@ -91,6 +91,11 @@ class Settlement(
     val id: Long? = null
 ) {
 
+    // 정산 종류: 청구 주기가 있으면 정기 회비 회차 정산 (정기 회비를 삭제해 regularDuesId가 풀려도 유지)
+    // 4-3 응답, 정산 수정 제한(4-11), 변경·취소 공지 제목이 모두 이 기준을 사용 (DB 칸 없음)
+    val type: SettlementType
+        get() = if (billingPeriod != null) SettlementType.REGULAR_DUES else SettlementType.GENERAL
+
     // 대상자 전원이 완납하면 정산 완료
     fun complete() {
         status = SettlementStatus.COMPLETED

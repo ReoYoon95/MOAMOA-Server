@@ -181,7 +181,7 @@ class SettlementService(
             dueAt = settlement.dueAt.withOffsetSameInstant(KST),
             status = settlement.status,
             // 회차 정산 판단은 청구 회차 기준일로 (정기 회비를 삭제해 연결이 풀려도 회차 정산으로 유지)
-            settlementType = if (settlement.billingPeriod != null) SettlementType.REGULAR_DUES else SettlementType.GENERAL,
+            settlementType = settlement.type,
             noticeId = settlement.noticeId,
             canceledAt = settlement.canceledAt?.withOffsetSameInstant(KST),
             cancelReason = settlement.cancelReason,
@@ -378,8 +378,8 @@ class SettlementService(
         if (settlement.status != SettlementStatus.IN_PROGRESS) {
             throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "진행 중인 정산만 수정할 수 있습니다.")
         }
-        // 정기 회비 회차 정산은 청구 주기로 판단 (정기 회비가 삭제돼 연결이 풀려도 회차 정산으로 유지)
-        val isPeriodSettlement = settlement.billingPeriod != null
+        // 정기 회비 회차 정산 판단은 4-3 settlementType과 같은 기준(Settlement.type)
+        val isPeriodSettlement = settlement.type == SettlementType.REGULAR_DUES
         if (isPeriodSettlement && totalAmount != null) {
             throw ApiException(
                 ErrorCode.UNPROCESSABLE_ENTITY,
@@ -687,7 +687,7 @@ class SettlementService(
     // 새 변경 공지: 제목 [정산 변경]·[회비 변경] {정산명} (수정 MM.DD), 50자를 넘으면 정산명을 줄임
     // 본문 첫 줄에 바뀐 항목, 그 아래 정산 생성(4-1)·정기 회비 청구 공지와 같은 형식
     private fun changedNotice(settlement: Settlement, changedItems: List<String>, amountPerMember: Int): NoticeCreateRequest {
-        val isPeriodSettlement = settlement.billingPeriod != null
+        val isPeriodSettlement = settlement.type == SettlementType.REGULAR_DUES
         val label = if (isPeriodSettlement) "[회비 변경]" else "[정산 변경]"
         val suffix = " (수정 ${OffsetDateTime.now().withOffsetSameInstant(KST).format(NOTICE_CHANGED_DATE_FORMAT)})"
         val titleLength = NOTICE_TITLE_MAX_LENGTH - label.length - 1 - suffix.length
@@ -726,9 +726,9 @@ class SettlementService(
     private fun canceledBanner(reason: String?) =
         "⚠ 이 정산은 취소되었습니다." + if (reason.isNullOrBlank()) "" else " (사유: $reason)"
 
-    // 새 취소 안내 공지: 정기 회비 회차 정산이면 [회비 취소] (정기 회비 삭제 후에도 남는 청구 주기로 판단), 완납한 구성원이 있을 때만 환불 안내
+    // 새 취소 안내 공지: 정기 회비 회차 정산이면 [회비 취소] (Settlement.type, 정기 회비 삭제 후에도 유지), 완납한 구성원이 있을 때만 환불 안내
     private fun cancelNotice(settlement: Settlement, reason: String?, hasPaidMember: Boolean) = NoticeCreateRequest(
-        title = "${if (settlement.billingPeriod != null) "[회비 취소]" else "[정산 취소]"} ${settlement.title}".take(NOTICE_TITLE_MAX_LENGTH),
+        title = "${if (settlement.type == SettlementType.REGULAR_DUES) "[회비 취소]" else "[정산 취소]"} ${settlement.title}".take(NOTICE_TITLE_MAX_LENGTH),
         content = listOfNotNull(
             "정산명: ${settlement.title}",
             "이 정산은 취소되었습니다.",
