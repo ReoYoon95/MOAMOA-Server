@@ -113,6 +113,7 @@ Copy-Item .env.example .env
 | `MAIL_FROM` | 보내는 사람 주소 (Gmail은 계정 주소와 같게, 선택) | 팀 공용 Gmail 주소 |
 | `PASSWORD_RESET_WEB_URL` | 재설정 링크가 열 웹 주소 (기본값 sandbox 웹) | `https://moamoa-sandbox.aandiclub.com` |
 | `SWAGGER_PERSIST_AUTHORIZATION` | Swagger UI에 입력한 액세스 토큰을 브라우저에 유지 (선택, 기본값 `false`, 로컬 개발 전용) | `true` |
+| `QA_MODE_ENABLED` | QA 모드: 액세스 토큰 없이 모든 API 호출, `X-QA-User` 헤더로 요청자 지정 (선택, 기본값 `false`, QA 기간 전용) | `true` |
 
 `application.yml`은 실행 작업 디렉터리의 `.env`를 Java Properties 형식으로 읽습니다. 저장소 루트에서 실행하고, IntelliJ 실행 설정의 Working directory도 저장소 루트로 지정합니다.
 
@@ -126,6 +127,11 @@ Copy-Item .env.example .env
 - `CORS_ALLOWED_ORIGINS`는 브라우저에서 다른 도메인의 웹 프론트엔드가 API를 호출할 때만 필요합니다. 비워 두면 허용 Origin이 없어 브라우저의 교차 출처 요청은 거부되고, 앱과 Swagger UI는 영향이 없습니다.
 - 운영 서버의 `CORS_ALLOWED_ORIGINS`는 GitHub `production` Environment variable `PROD_CORS_ALLOWED_ORIGINS`로 관리하며, 값이 없으면 배포가 중단됩니다.
 - 메일 변수는 비밀번호 재설정(7-5)에만 쓰입니다. 비워 두어도 서버는 시작되며, 재설정 메일 발송만 실패해 로그에 남습니다. `MAIL_PASSWORD`는 Git에 커밋하지 않습니다.
+- `QA_MODE_ENABLED=true`이면 서버 시작 시 QA 사용자 3명(`qa1@moamoa.test`~`qa3@moamoa.test`)이 없을 때만 생성됩니다. `Authorization` 헤더가 없는 요청은 `X-QA-User` 헤더(`1`~`3`)로 요청자를 정하며, 헤더가 없으면 QA 사용자 1이고 그 밖의 값은 400 `INPUT_ERROR`입니다.
+- QA 모드에서도 `Authorization` 헤더가 있으면 QA 모드가 아닐 때와 같이 토큰을 검증합니다. 위조·만료 토큰은 401이고, 회원가입·로그인으로 받은 토큰을 보내면 `X-QA-User` 헤더와 관계없이 그 계정으로 처리되어 내 정보·회원 탈퇴 등 계정 API도 확인할 수 있습니다.
+- QA 사용자는 무작위 비밀번호로 만들어 로그인할 수 없습니다. QA 모드가 켜져 있으면 주소만 알면 누구나 모든 API를 호출할 수 있으므로 QA 기간에만 켭니다.
+- 운영 서버의 `QA_MODE_ENABLED`는 GitHub `production` Environment variable `PROD_QA_MODE_ENABLED`(`true`·`false`, 선택)로 관리합니다. 값이 없으면 `false`이고, 값을 바꾼 뒤 다시 배포해야 반영됩니다.
+- 운영 서버의 메일 계정은 GitHub `production` Environment variable `PROD_MAIL_USERNAME`과 secret `PROD_MAIL_PASSWORD`로 관리하며, 값이 없으면 배포가 중단됩니다. `MAIL_HOST`·`MAIL_PORT`는 `deploy/compose.yml`에 Gmail 값으로 고정하고, `MAIL_FROM`은 `MAIL_USERNAME`과 같은 값을 씁니다.
 - `./gradlew test`는 테스트 전용 H2 설정을 사용하므로 `.env`와 PostgreSQL 서버 없이 실행할 수 있습니다.
 
 ### 2. 작업 흐름

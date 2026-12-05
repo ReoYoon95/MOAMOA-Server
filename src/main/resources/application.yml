@@ -42,6 +42,10 @@ moamoa:
     mail-from: ${MAIL_FROM:}
     # 재설정 웹 페이지 주소, 메일 링크는 {web-url}/reset-password?token={토큰}
     web-url: ${PASSWORD_RESET_WEB_URL:https://moamoa-sandbox.aandiclub.com}
+  qa-mode:
+    # QA 기간에만 true: 토큰 없이 모든 API 호출, X-QA-User 헤더(1~3)로 요청자 지정, 시작 시 QA 사용자 생성
+    # (운영 값은 production Environment variable로 관리, 기본값 false)
+    enabled: ${QA_MODE_ENABLED:false}
 
 springdoc:
   swagger-ui:
