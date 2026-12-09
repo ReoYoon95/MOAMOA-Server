@@ -6,6 +6,7 @@ import com.teamani.moamoa.global.exception.ErrorCode
 import com.teamani.moamoa.meeting.dto.MeetingCreateRequest
 import com.teamani.moamoa.meeting.dto.MeetingJoinRequest
 import com.teamani.moamoa.meeting.service.MeetingService
+import com.teamani.moamoa.member.dto.MemberRoleUpdateRequest
 import com.teamani.moamoa.member.entity.MemberRole
 import com.teamani.moamoa.member.repository.MemberRepository
 import com.teamani.moamoa.member.service.MemberService
@@ -27,6 +28,10 @@ import com.teamani.moamoa.user.repository.RefreshTokenRepository
 import com.teamani.moamoa.user.service.AuthService
 import com.teamani.moamoa.user.service.UserService
 import com.teamani.moamoa.user.service.sha256
+import com.teamani.moamoa.vote.dto.VoteConfirmRequest
+import com.teamani.moamoa.vote.dto.VoteCreateRequest
+import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.service.VoteService
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -71,6 +76,8 @@ class WithdrawalIntegrationTests : BehaviorSpec() {
     @Autowired lateinit var settlementMemberRepository: SettlementMemberRepository
     @Autowired lateinit var passwordEncoder: PasswordEncoder
     @Autowired lateinit var jdbcTemplate: JdbcTemplate
+    @Autowired lateinit var voteService: VoteService
+    @Autowired lateinit var voteRepository: VoteRepository
 
     init {
         Given("일반 구성원이 진행 중인 모임(제출한 정산·취소된 미납 정산)과 종료된 모임(메인 관리자·미납 정산)에 있을 때") {
@@ -181,6 +188,65 @@ class WithdrawalIntegrationTests : BehaviorSpec() {
                     memberRepository.findByMeetingIdAndUserId(meetingId, subAdmin.userId).shouldBeNull()
                     memberRepository.findByMeetingIdAndUserId(meetingId, owner.userId).shouldNotBeNull().role shouldBe MemberRole.OWNER
                     appUserRepository.findById(subAdmin.userId).orElseThrow().deletedAt.shouldNotBeNull()
+                }
+            }
+        }
+
+        Given("메인 관리자와 부관리자가 있는 모임에서 모임을 나갈 때") {
+            When("메인 관리자가 나가려 하면") {
+                Then("422이고, 메인 관리자를 넘긴 뒤에는 나갈 수 있다") {
+                    val owner = signUp()
+                    val subAdmin = signUp()
+                    val meetingId = createMeeting(owner)
+                    meetingService.joinMeeting(subAdmin.userId, MeetingJoinRequest(inviteCode = inviteCode(meetingId, owner)))
+
+                    errorOf { memberService.leaveMeeting(meetingId, owner.userId) } shouldBe ErrorCode.UNPROCESSABLE_ENTITY
+
+                    memberService.changeRole(meetingId, memberId(meetingId, subAdmin), owner.userId, MemberRoleUpdateRequest(role = "OWNER"))
+                    memberService.leaveMeeting(meetingId, owner.userId)
+
+                    memberRepository.findByMeetingIdAndUserId(meetingId, owner.userId).shouldBeNull()
+                    memberRepository.findByMeetingIdAndUserId(meetingId, subAdmin.userId).shouldNotBeNull().role shouldBe MemberRole.OWNER
+                }
+            }
+            When("부관리자가 나가면") {
+                Then("모임에서 나간다") {
+                    val owner = signUp()
+                    val subAdmin = signUp()
+                    val meetingId = createMeeting(owner)
+                    meetingService.joinMeeting(subAdmin.userId, MeetingJoinRequest(inviteCode = inviteCode(meetingId, owner)))
+                    jdbcTemplate.update("update member set role = 'ADMIN' where id = ?", memberId(meetingId, subAdmin))
+
+                    memberService.leaveMeeting(meetingId, subAdmin.userId)
+
+                    memberRepository.findByMeetingIdAndUserId(meetingId, subAdmin.userId).shouldBeNull()
+                }
+            }
+        }
+
+        Given("부관리자가 만든 투표가 진행 중일 때 (투표 후보 보호 임시 규칙)") {
+            When("그 부관리자가 모임을 나가거나 탈퇴하면") {
+                Then("422이고 후보가 남아 있으며, 투표를 확정한 뒤에는 나갈 수 있다") {
+                    val owner = signUp()
+                    val subAdmin = signUp()
+                    val meetingId = createMeeting(owner)
+                    meetingService.joinMeeting(subAdmin.userId, MeetingJoinRequest(inviteCode = inviteCode(meetingId, owner)))
+                    jdbcTemplate.update("update member set role = 'ADMIN' where id = ?", memberId(meetingId, subAdmin))
+                    val candidate = OffsetDateTime.parse("2099-10-10T19:00:00+09:00")
+                    val scheduleId = voteService.createVote(
+                        meetingId,
+                        subAdmin.userId,
+                        VoteCreateRequest(title = "정기 모임", voteDeadlineAt = OffsetDateTime.now().plusDays(1), meetingTimes = listOf(candidate))
+                    ).scheduleId
+
+                    errorOf { memberService.leaveMeeting(meetingId, subAdmin.userId) } shouldBe ErrorCode.UNPROCESSABLE_ENTITY
+                    errorOf { userService.withdraw(subAdmin.userId, withdrawalRequest()) } shouldBe ErrorCode.UNPROCESSABLE_ENTITY
+                    voteRepository.findAllByScheduleId(scheduleId).size shouldBe 1
+
+                    voteService.confirmVote(meetingId, owner.userId, scheduleId, VoteConfirmRequest(meetingTime = candidate))
+                    memberService.leaveMeeting(meetingId, subAdmin.userId)
+
+                    memberRepository.findByMeetingIdAndUserId(meetingId, subAdmin.userId).shouldBeNull()
                 }
             }
         }

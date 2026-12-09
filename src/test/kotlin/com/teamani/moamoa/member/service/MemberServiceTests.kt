@@ -8,6 +8,7 @@ import com.teamani.moamoa.member.entity.Member
 import com.teamani.moamoa.member.entity.MemberRole
 import com.teamani.moamoa.member.repository.MemberRepository
 import com.teamani.moamoa.notice.repository.NoticeReadRepository
+import com.teamani.moamoa.schedule.entity.ScheduleStatus
 import com.teamani.moamoa.schedule.repository.ScheduleResponseRepository
 import com.teamani.moamoa.settlement.repository.SettlementMemberRepository
 import com.teamani.moamoa.user.entity.AppUser
@@ -55,6 +56,8 @@ class MemberServiceTests : BehaviorSpec({
     val outsiderUserId = 30L
     val admin = Member(meetingId = meetingId, userId = adminUserId, role = MemberRole.ADMIN, id = 100L)
     val member = Member(meetingId = meetingId, userId = memberUserId, role = MemberRole.MEMBER, id = 200L)
+    val ownerUserId = 40L
+    val owner = Member(meetingId = meetingId, userId = ownerUserId, role = MemberRole.OWNER, id = 400L)
 
     beforeTest {
         reset(meetingRepository, memberRepository, voteRepository, attendanceRepository, noticeReadRepository)
@@ -63,6 +66,7 @@ class MemberServiceTests : BehaviorSpec({
         `when`(memberRepository.findByMeetingIdAndUserId(meetingId, memberUserId)).thenReturn(member)
         `when`(memberRepository.findByMeetingIdAndUserIdForUpdate(meetingId, adminUserId)).thenReturn(admin)
         `when`(memberRepository.findByMeetingIdAndUserIdForUpdate(meetingId, memberUserId)).thenReturn(member)
+        `when`(memberRepository.findByMeetingIdAndUserIdForUpdate(meetingId, ownerUserId)).thenReturn(owner)
     }
 
     Given("모임 구성원 권한을 검증할 때") {
@@ -143,10 +147,27 @@ class MemberServiceTests : BehaviorSpec({
                 order.verify(memberRepository).delete(member)
             }
         }
-        When("ADMIN이 요청하면") {
-            Then("422 UNPROCESSABLE_ENTITY 예외가 발생하고 구성원 정보와 투표 응답·출석·공지 읽음 기록은 유지된다") {
+        When("ADMIN(부관리자)이 요청하면") {
+            Then("구성원 정보를 삭제하고 meetingId를 반환한다") {
+                memberService.leaveMeeting(meetingId, adminUserId).meetingId shouldBe meetingId
+                verify(memberRepository).delete(admin)
+            }
+        }
+        When("투표 중인 일정에 투표 기록이 있는 ADMIN이 요청하면") {
+            Then("422 UNPROCESSABLE_ENTITY 예외가 발생하고 투표 기록과 구성원 정보는 유지된다") {
+                `when`(voteRepository.existsByMemberIdAndScheduleStatus(100L, ScheduleStatus.VOTING)).thenReturn(true)
+
                 shouldThrow<ApiException> {
                     memberService.leaveMeeting(meetingId, adminUserId)
+                }.errorCode shouldBe ErrorCode.UNPROCESSABLE_ENTITY
+                verify(voteRepository, never()).deleteAllByMemberId(anyLong())
+                verify(memberRepository, never()).delete(any(Member::class.java))
+            }
+        }
+        When("OWNER가 요청하면") {
+            Then("422 UNPROCESSABLE_ENTITY 예외가 발생하고 구성원 정보와 투표 응답·출석·공지 읽음 기록은 유지된다") {
+                shouldThrow<ApiException> {
+                    memberService.leaveMeeting(meetingId, ownerUserId)
                 }.errorCode shouldBe ErrorCode.UNPROCESSABLE_ENTITY
                 verify(voteRepository, never()).deleteAllByMemberId(anyLong())
                 verify(attendanceRepository, never()).deleteAllByMemberId(anyLong())

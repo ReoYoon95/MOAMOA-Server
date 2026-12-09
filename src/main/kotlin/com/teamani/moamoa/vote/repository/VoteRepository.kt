@@ -1,5 +1,6 @@
 package com.teamani.moamoa.vote.repository
 
+import com.teamani.moamoa.schedule.entity.ScheduleStatus
 import com.teamani.moamoa.vote.entity.Vote
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying
@@ -9,6 +10,13 @@ import org.springframework.data.repository.query.Param
 interface VoteRepository : JpaRepository<Vote, Long> {
 
     fun findAllByScheduleId(scheduleId: Long): List<Vote>
+
+    // 지정한 상태(투표 중)의 일정에 구성원의 투표 기록(후보 포함)이 있는지
+    @Query(
+        "select count(v) > 0 from Vote v where v.memberId = :memberId " +
+            "and v.scheduleId in (select s.id from Schedule s where s.status = :status)"
+    )
+    fun existsByMemberIdAndScheduleStatus(@Param("memberId") memberId: Long, @Param("status") status: ScheduleStatus): Boolean
 
     // 재제출 시 기존 응답 일괄 삭제 (INSERT보다 먼저 실행되도록 JPQL로 즉시 삭제)
     // 실행 전 변경을 반영하고 실행 후 비워 삭제된 엔티티가 남지 않게 함

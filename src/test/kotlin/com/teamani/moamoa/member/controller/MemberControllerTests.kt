@@ -84,10 +84,10 @@ class MemberControllerTests : BehaviorSpec() {
                     }
                 }
             }
-            When("ADMIN이 요청하면") {
+            When("OWNER가 요청하면") {
                 Then("422 UNPROCESSABLE_ENTITY를 응답한다") {
                     `when`(memberService.leaveMeeting(2L, USER_ID))
-                        .thenThrow(ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "모임 관리자는 탈퇴할 수 없습니다."))
+                        .thenThrow(ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "메인 관리자는 메인 관리자를 넘긴 뒤 모임을 나갈 수 있습니다."))
 
                     mockMvc.delete("/v1/meetings/2/members/me") {
                         header(HttpHeaders.AUTHORIZATION, BEARER_TOKEN)
