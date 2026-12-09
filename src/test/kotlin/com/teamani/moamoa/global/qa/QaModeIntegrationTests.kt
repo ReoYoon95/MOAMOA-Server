@@ -166,7 +166,7 @@ class QaModeIntegrationTests : BehaviorSpec() {
                         content = """{"name":"QA 모임"}"""
                     }.andExpect {
                         status { isCreated() }
-                        jsonPath("$.data.myRole") { value("ADMIN") }
+                        jsonPath("$.data.myRole") { value("OWNER") }
                     }.andReturn()
                     val meetingId = JsonPath.read<Number>(createResult.response.contentAsString, "$.data.meetingId").toLong()
                     val inviteCode = JsonPath.read<String>(createResult.response.contentAsString, "$.data.inviteCode")

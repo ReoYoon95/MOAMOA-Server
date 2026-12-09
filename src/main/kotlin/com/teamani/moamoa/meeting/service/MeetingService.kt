@@ -55,14 +55,14 @@ class MeetingService(
         }
         val meetingId = checkNotNull(meeting.id) { "모임 식별자가 생성되지 않았습니다." }
 
-        // 모임 생성자를 관리자(ADMIN)로 등록
-        memberRepository.save(Member(meetingId = meetingId, userId = userId, role = MemberRole.ADMIN))
+        // 모임 생성자를 메인 관리자(OWNER)로 등록
+        memberRepository.save(Member(meetingId = meetingId, userId = userId, role = MemberRole.OWNER))
 
         return MeetingCreateResponse(
             meetingId = meetingId,
             name = meeting.name,
             inviteCode = meeting.inviteCode,
-            myRole = MemberRole.ADMIN
+            myRole = MemberRole.OWNER
         )
     }
 
@@ -141,7 +141,7 @@ class MeetingService(
 
     @Transactional
     fun updateMeeting(meetingId: Long, userId: Long, request: MeetingUpdateRequest): MeetingUpdateResponse {
-        memberService.validateAdmin(meetingId, userId)
+        memberService.validateOwner(meetingId, userId)
         val meeting = findActiveMeeting(meetingId)
 
         // name의 Optional.empty(null 전송)는 DTO 검증에서 400 처리
@@ -156,7 +156,7 @@ class MeetingService(
 
     @Transactional
     fun deleteMeeting(meetingId: Long, userId: Long): MeetingDeleteResponse {
-        memberService.validateAdmin(meetingId, userId)
+        memberService.validateOwner(meetingId, userId)
         val meeting = findActiveMeeting(meetingId)
 
         meeting.end()

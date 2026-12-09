@@ -167,7 +167,7 @@ class MeetingIntegrationTests : BehaviorSpec() {
                         content = """{"name":"모아모아"}"""
                     }.andExpect {
                         status { isCreated() }
-                        jsonPath("$.data.myRole") { value("ADMIN") }
+                        jsonPath("$.data.myRole") { value("OWNER") }
                     }.andReturn()
                     val meetingId = JsonPath.read<Number>(createResult.response.contentAsString, "$.data.meetingId").toLong()
                     val inviteCode = JsonPath.read<String>(createResult.response.contentAsString, "$.data.inviteCode")
@@ -197,7 +197,7 @@ class MeetingIntegrationTests : BehaviorSpec() {
                         jsonPath("$.data.members.length()") { value(2) }
                     }
 
-                    memberRepository.findByMeetingIdAndUserId(meetingId, adminUserId)?.role shouldBe MemberRole.ADMIN
+                    memberRepository.findByMeetingIdAndUserId(meetingId, adminUserId)?.role shouldBe MemberRole.OWNER
                     memberRepository.findByMeetingIdAndUserId(meetingId, memberUserId)?.role shouldBe MemberRole.MEMBER
                 }
             }

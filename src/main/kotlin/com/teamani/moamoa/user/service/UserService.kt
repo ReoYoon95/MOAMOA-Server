@@ -101,7 +101,7 @@ class UserService(
             throw ApiException(ErrorCode.VALIDATION_ERROR, "비밀번호가 일치하지 않습니다.")
         }
 
-        // 유일한 관리자로 있는 모임·미납 정산이 있으면 422, 없으면 참여한 모든 모임에서 나감
+        // 메인 관리자로 있는 진행 중인 모임·미납 정산이 있으면 422, 없으면 참여한 모든 모임에서 나감
         memberService.leaveAllMeetings(userId)
 
         // 구성원 기록 삭제 쿼리가 영속성 컨텍스트를 비워 위에서 조회한 사용자는 변경이 저장되지 않으므로 다시 조회 (잠금은 유지 중)

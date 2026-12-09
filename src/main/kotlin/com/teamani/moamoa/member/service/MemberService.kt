@@ -52,12 +52,22 @@ class MemberService(
             ?: throw ApiException(ErrorCode.FORBIDDEN, "모임 구성원만 요청할 수 있습니다.")
     }
 
-    // 모임 관리자 권한 검증 (모임 없음 404 → 구성원 아님·ADMIN 아님 403), 다른 도메인에서도 재사용
+    // 모임 관리자 권한 검증 (모임 없음 404 → 구성원 아님·관리자(OWNER·ADMIN) 아님 403), 다른 도메인에서도 재사용
     @Transactional(readOnly = true)
     fun validateAdmin(meetingId: Long, userId: Long): Member {
         val member = validateMember(meetingId, userId)
-        if (member.role != MemberRole.ADMIN) {
+        if (!member.role.isAdmin) {
             throw ApiException(ErrorCode.FORBIDDEN, "모임 관리자만 요청할 수 있습니다.")
+        }
+        return member
+    }
+
+    // 메인 관리자 권한 검증 (모임 없음 404 → 구성원 아님·OWNER 아님 403)
+    @Transactional(readOnly = true)
+    fun validateOwner(meetingId: Long, userId: Long): Member {
+        val member = validateMember(meetingId, userId)
+        if (member.role != MemberRole.OWNER) {
+            throw ApiException(ErrorCode.FORBIDDEN, "모임 메인 관리자만 요청할 수 있습니다.")
         }
         return member
     }
@@ -86,8 +96,8 @@ class MemberService(
         // 기록을 지우기 전에 구성원을 잠가, 처리 중인 공지 읽음 기록까지 지운 뒤 나가도록 함
         val member = validateMemberForUpdate(meetingId, userId)
 
-        // ADMIN 위임 API 전까지 ADMIN은 모임 삭제로만 모임 종료 가능
-        if (member.role == MemberRole.ADMIN) {
+        // ADMIN 위임 API 전까지 관리자(OWNER·ADMIN)는 모임 삭제로만 모임 종료 가능
+        if (member.role.isAdmin) {
             throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "모임 관리자는 탈퇴할 수 없습니다.")
         }
         // 정산 생성·정기 회비 청구도 같은 구성원 잠금으로 대상을 확인하므로, 잠근 뒤 확인하면 먼저 생긴 미납까지 보고 판단
@@ -101,7 +111,7 @@ class MemberService(
     }
 
     // 회원 탈퇴(7-9): 참여한 모든 모임에서 나가기 (사용자 잠금을 얻은 뒤 호출, 잠금 순서: 사용자 → 구성원)
-    // 종료된 모임은 납부·관리를 할 수 없으므로 유일한 관리자·미납 판단에서 빼고 구성원 행만 정리
+    // 종료된 모임은 납부·관리를 할 수 없으므로 메인 관리자·미납 판단에서 빼고 구성원 행만 정리
     @Transactional
     fun leaveAllMeetings(userId: Long) {
         val members = memberRepository.findAllByUserIdForUpdate(userId)
@@ -114,10 +124,8 @@ class MemberService(
 
         members.filter { it.meetingId in activeMeetingIds }.forEach { member ->
             val memberId = checkNotNull(member.id) { "구성원 식별자가 없습니다." }
-            if (member.role == MemberRole.ADMIN &&
-                !memberRepository.existsByMeetingIdAndRoleAndIdNot(member.meetingId, MemberRole.ADMIN, memberId)
-            ) {
-                throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "유일한 관리자로 있는 모임이 있어 탈퇴할 수 없습니다.")
+            if (member.role == MemberRole.OWNER) {
+                throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "메인 관리자로 있는 모임이 있어 탈퇴할 수 없습니다.")
             }
             if (settlementMemberRepository.existsUnpaidByMemberId(memberId)) {
                 throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, UNPAID_SETTLEMENT_MESSAGE)

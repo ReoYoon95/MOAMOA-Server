@@ -73,7 +73,7 @@ class WithdrawalIntegrationTests : BehaviorSpec() {
     @Autowired lateinit var jdbcTemplate: JdbcTemplate
 
     init {
-        Given("일반 구성원이 진행 중인 모임(제출한 정산·취소된 미납 정산)과 종료된 모임(유일한 관리자·미납 정산)에 있을 때") {
+        Given("일반 구성원이 진행 중인 모임(제출한 정산·취소된 미납 정산)과 종료된 모임(메인 관리자·미납 정산)에 있을 때") {
             When("올바른 비밀번호로 탈퇴하면") {
                 Then("모든 모임에서 나가고 개인정보·토큰이 지워지며, 현재 구성원 목록에 나오지 않고 다시 로그인·재발급·7일 내 재가입을 할 수 없다") {
                     val admin = signUp()
@@ -88,7 +88,7 @@ class WithdrawalIntegrationTests : BehaviorSpec() {
                     val canceled = createSettlement(meetingId, admin, userMemberId)
                     settlementService.cancelSettlement(meetingId, admin.userId, canceled, null)
 
-                    // 종료된 모임은 유일한 관리자·미납 판단에서 빠짐
+                    // 종료된 모임은 메인 관리자·미납 판단에서 빠짐
                     val endedMeetingId = createMeeting(user)
                     createSettlement(endedMeetingId, user, memberId(endedMeetingId, user))
                     meetingService.deleteMeeting(endedMeetingId, user.userId)
@@ -143,7 +143,7 @@ class WithdrawalIntegrationTests : BehaviorSpec() {
                 }
             }
 
-            When("진행 중인 모임의 유일한 관리자이면") {
+            When("진행 중인 모임의 메인 관리자이면") {
                 Then("422이고 모임에서 나가지 않는다") {
                     val user = signUp()
                     val meetingId = createMeeting(user)
@@ -154,20 +154,33 @@ class WithdrawalIntegrationTests : BehaviorSpec() {
                 }
             }
 
-            When("진행 중인 모임에 다른 관리자가 있는 관리자이면") {
-                Then("탈퇴하고 다른 관리자는 모임에 그대로 남는다") {
-                    val user = signUp()
-                    val otherAdmin = signUp()
-                    val meetingId = createMeeting(user)
-                    meetingService.joinMeeting(otherAdmin.userId, MeetingJoinRequest(inviteCode = inviteCode(meetingId, user)))
-                    // 관리자 권한 변경 API가 없어 DB에서 직접 관리자로 바꿈
-                    jdbcTemplate.update("update member set role = 'ADMIN' where id = ?", memberId(meetingId, otherAdmin))
+            When("진행 중인 모임에 부관리자가 있어도 메인 관리자이면") {
+                Then("422이고 모임에서 나가지 않는다") {
+                    val owner = signUp()
+                    val subAdmin = signUp()
+                    val meetingId = createMeeting(owner)
+                    meetingService.joinMeeting(subAdmin.userId, MeetingJoinRequest(inviteCode = inviteCode(meetingId, owner)))
+                    jdbcTemplate.update("update member set role = 'ADMIN' where id = ?", memberId(meetingId, subAdmin))
 
-                    userService.withdraw(user.userId, withdrawalRequest())
+                    errorOf { userService.withdraw(owner.userId, withdrawalRequest()) } shouldBe ErrorCode.UNPROCESSABLE_ENTITY
+                    memberRepository.findByMeetingIdAndUserId(meetingId, owner.userId).shouldNotBeNull()
+                    appUserRepository.findById(owner.userId).orElseThrow().deletedAt.shouldBeNull()
+                }
+            }
 
-                    memberRepository.findByMeetingIdAndUserId(meetingId, user.userId).shouldBeNull()
-                    memberRepository.findByMeetingIdAndUserId(meetingId, otherAdmin.userId).shouldNotBeNull().role shouldBe MemberRole.ADMIN
-                    appUserRepository.findById(user.userId).orElseThrow().deletedAt.shouldNotBeNull()
+            When("진행 중인 모임의 부관리자이면") {
+                Then("탈퇴하고 메인 관리자는 모임에 그대로 남는다") {
+                    val owner = signUp()
+                    val subAdmin = signUp()
+                    val meetingId = createMeeting(owner)
+                    meetingService.joinMeeting(subAdmin.userId, MeetingJoinRequest(inviteCode = inviteCode(meetingId, owner)))
+                    jdbcTemplate.update("update member set role = 'ADMIN' where id = ?", memberId(meetingId, subAdmin))
+
+                    userService.withdraw(subAdmin.userId, withdrawalRequest())
+
+                    memberRepository.findByMeetingIdAndUserId(meetingId, subAdmin.userId).shouldBeNull()
+                    memberRepository.findByMeetingIdAndUserId(meetingId, owner.userId).shouldNotBeNull().role shouldBe MemberRole.OWNER
+                    appUserRepository.findById(subAdmin.userId).orElseThrow().deletedAt.shouldNotBeNull()
                 }
             }
         }

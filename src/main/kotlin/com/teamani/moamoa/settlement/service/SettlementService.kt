@@ -2,7 +2,6 @@ package com.teamani.moamoa.settlement.service
 
 import com.teamani.moamoa.global.exception.ApiException
 import com.teamani.moamoa.global.exception.ErrorCode
-import com.teamani.moamoa.member.entity.MemberRole
 import com.teamani.moamoa.member.repository.MemberRepository
 import com.teamani.moamoa.member.service.MemberService
 import com.teamani.moamoa.notice.dto.NoticeCreateRequest
@@ -198,8 +197,8 @@ class SettlementService(
                 refundedCount = payments.count { it.status == PaymentStatus.REFUNDED },
                 paidAmount = payments.filter { it.status == PaymentStatus.PAID }.sumOf { it.amount }
             ),
-            // 구성원 전원의 납부 현황은 ADMIN에게만 제공
-            payments = if (member.role == MemberRole.ADMIN) toPaymentResponses(meetingId, payments) else null
+            // 구성원 전원의 납부 현황은 관리자(OWNER·ADMIN)에게만 제공
+            payments = if (member.role.isAdmin) toPaymentResponses(meetingId, payments) else null
         )
     }
 

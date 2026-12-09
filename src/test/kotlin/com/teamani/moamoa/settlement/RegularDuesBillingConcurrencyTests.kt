@@ -224,7 +224,7 @@ class RegularDuesBillingConcurrencyTests : BehaviorSpec() {
     // 구성원 2명이 있는 모임에 매월 10일 09:00 정기 회비 저장 (등록은 청구일 이전)
     private fun savedDues(): SavedDues {
         val meetingId = checkNotNull(meetingRepository.save(Meeting(name = "모임", inviteCode = UUID.randomUUID().toString().take(8))).id)
-        val adminMemberId = checkNotNull(memberRepository.save(Member(meetingId = meetingId, userId = ADMIN_USER_ID, role = MemberRole.ADMIN)).id)
+        val adminMemberId = checkNotNull(memberRepository.save(Member(meetingId = meetingId, userId = ADMIN_USER_ID, role = MemberRole.OWNER)).id)
         memberRepository.save(Member(meetingId = meetingId, userId = 101L, role = MemberRole.MEMBER))
         val regularDuesId = checkNotNull(
             regularDuesRepository.save(
@@ -281,7 +281,7 @@ class RegularDuesBillingConcurrencyTests : BehaviorSpec() {
         submit(Callable { runCatching { task() }.exceptionOrNull() })
 
     companion object {
-        // savedDues()의 ADMIN 구성원 사용자 ID (정기 회비 수정·삭제와 모임 종료 권한 확인용)
+        // savedDues()의 OWNER 구성원 사용자 ID (정기 회비 수정·삭제와 모임 종료 권한 확인용)
         private const val ADMIN_USER_ID = 100L
 
         // 다른 요청을 기다리는 시간 (H2 잠금 대기 2초보다 짧게)

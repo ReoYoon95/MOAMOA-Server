@@ -1,7 +1,6 @@
 package com.teamani.moamoa.member.repository
 
 import com.teamani.moamoa.member.entity.Member
-import com.teamani.moamoa.member.entity.MemberRole
 import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
@@ -31,9 +30,6 @@ interface MemberRepository : JpaRepository<Member, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select m from Member m where m.meetingId = :meetingId order by m.id")
     fun findAllByMeetingIdForUpdate(@Param("meetingId") meetingId: Long): List<Member>
-
-    // 유일한 관리자 확인 (회원 탈퇴): 같은 모임에 다른 관리자가 있는지
-    fun existsByMeetingIdAndRoleAndIdNot(meetingId: Long, role: MemberRole, id: Long): Boolean
 
     fun existsByMeetingIdAndUserId(meetingId: Long, userId: Long): Boolean
 

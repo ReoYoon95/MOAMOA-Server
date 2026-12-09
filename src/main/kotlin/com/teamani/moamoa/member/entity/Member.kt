@@ -27,16 +27,21 @@ class Member(
     @Column(nullable = false)
     val userId: Long,
 
-    // 모임 내 권한 (ADMIN / MEMBER)
+    // 모임 내 권한 (OWNER / ADMIN / MEMBER)
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
-    val role: MemberRole,
+    var role: MemberRole,
 
     // 기본 키 (PK)
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null
 ) {
+
+    // 역할 변경(9.1-1): 임명·해임·메인 관리자 넘기기
+    fun changeRole(role: MemberRole) {
+        this.role = role
+    }
 
     companion object {
         // 중복 참여 판별에 사용하는 unique 제약 이름

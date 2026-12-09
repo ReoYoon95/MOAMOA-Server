@@ -65,7 +65,10 @@ class MeetingServiceTests : BehaviorSpec({
     val adminUserId = 10L
     val memberUserId = 20L
     val outsiderUserId = 30L
-    val admin = Member(meetingId = meetingId, userId = adminUserId, role = MemberRole.ADMIN, id = 100L)
+    val subAdminUserId = 40L
+    // 모임 생성자 (메인 관리자)
+    val admin = Member(meetingId = meetingId, userId = adminUserId, role = MemberRole.OWNER, id = 100L)
+    val subAdmin = Member(meetingId = meetingId, userId = subAdminUserId, role = MemberRole.ADMIN, id = 300L)
     val member = Member(meetingId = meetingId, userId = memberUserId, role = MemberRole.MEMBER, id = 200L)
     lateinit var meeting: Meeting
 
@@ -93,13 +96,14 @@ class MeetingServiceTests : BehaviorSpec({
         `when`(meetingRepository.findByIdAndEndedAtIsNull(meetingId)).thenReturn(meeting)
         `when`(memberRepository.findByMeetingIdAndUserId(meetingId, adminUserId)).thenReturn(admin)
         `when`(memberRepository.findByMeetingIdAndUserId(meetingId, memberUserId)).thenReturn(member)
+        `when`(memberRepository.findByMeetingIdAndUserId(meetingId, subAdminUserId)).thenReturn(subAdmin)
     }
 
     Given("모임 생성 요청이 주어졌을 때") {
         val request = MeetingCreateRequest(name = "모아모아", description = "모임 소개")
 
         When("모임을 생성하면") {
-            Then("모임과 생성자의 ADMIN 구성원 정보를 저장하고 대문자·숫자 8자리 초대코드를 반환한다") {
+            Then("모임과 생성자의 OWNER 구성원 정보를 저장하고 대문자·숫자 8자리 초대코드를 반환한다") {
                 stubMeetingSave()
 
                 val response = meetingService.createMeeting(adminUserId, request)
@@ -107,13 +111,13 @@ class MeetingServiceTests : BehaviorSpec({
                 response.meetingId shouldBe meetingId
                 response.name shouldBe "모아모아"
                 response.inviteCode shouldMatch Regex("[A-Z0-9]{8}")
-                response.myRole shouldBe MemberRole.ADMIN
+                response.myRole shouldBe MemberRole.OWNER
 
                 val captor = ArgumentCaptor.forClass(Member::class.java)
                 verify(memberRepository).save(captor.capture())
                 captor.value.meetingId shouldBe meetingId
                 captor.value.userId shouldBe adminUserId
-                captor.value.role shouldBe MemberRole.ADMIN
+                captor.value.role shouldBe MemberRole.OWNER
             }
         }
         When("생성한 초대코드가 이미 사용 중이면") {
@@ -271,7 +275,7 @@ class MeetingServiceTests : BehaviorSpec({
     }
 
     Given("모임을 수정할 때") {
-        When("ADMIN이 name만 보내면") {
+        When("OWNER가 name만 보내면") {
             Then("name만 변경하고 description은 유지한다") {
                 val response = meetingService.updateMeeting(meetingId, adminUserId, MeetingUpdateRequest(name = Optional.of("새 이름")))
 
@@ -279,7 +283,7 @@ class MeetingServiceTests : BehaviorSpec({
                 response.description shouldBe "모임 소개"
             }
         }
-        When("ADMIN이 description에 null을 보내면") {
+        When("OWNER가 description에 null을 보내면") {
             Then("description을 비우고 name은 유지한다") {
                 val response = meetingService.updateMeeting(
                     meetingId, adminUserId, MeetingUpdateRequest(description = Optional.empty())
@@ -290,7 +294,7 @@ class MeetingServiceTests : BehaviorSpec({
                 meeting.description.shouldBeNull()
             }
         }
-        When("ADMIN이 description 값을 보내면") {
+        When("OWNER가 description 값을 보내면") {
             Then("description을 변경한다") {
                 val response = meetingService.updateMeeting(
                     meetingId, adminUserId, MeetingUpdateRequest(description = Optional.of("새 소개"))
@@ -307,10 +311,18 @@ class MeetingServiceTests : BehaviorSpec({
                 meeting.name shouldBe "모아모아"
             }
         }
+        When("ADMIN(부관리자)이 요청하면") {
+            Then("403 FORBIDDEN 예외가 발생하고 모임 정보는 변경되지 않는다") {
+                shouldThrow<ApiException> {
+                    meetingService.updateMeeting(meetingId, subAdminUserId, MeetingUpdateRequest(name = Optional.of("새 이름")))
+                }.errorCode shouldBe ErrorCode.FORBIDDEN
+                meeting.name shouldBe "모아모아"
+            }
+        }
     }
 
     Given("모임을 삭제할 때") {
-        When("ADMIN이 요청하면") {
+        When("OWNER가 요청하면") {
             Then("종료 일시를 기록하고 meetingId를 반환한다") {
                 val response = meetingService.deleteMeeting(meetingId, adminUserId)
 
@@ -322,6 +334,14 @@ class MeetingServiceTests : BehaviorSpec({
             Then("403 FORBIDDEN 예외가 발생하고 모임은 삭제되지 않는다") {
                 shouldThrow<ApiException> {
                     meetingService.deleteMeeting(meetingId, memberUserId)
+                }.errorCode shouldBe ErrorCode.FORBIDDEN
+                meeting.endedAt.shouldBeNull()
+            }
+        }
+        When("ADMIN(부관리자)이 요청하면") {
+            Then("403 FORBIDDEN 예외가 발생하고 모임은 삭제되지 않는다") {
+                shouldThrow<ApiException> {
+                    meetingService.deleteMeeting(meetingId, subAdminUserId)
                 }.errorCode shouldBe ErrorCode.FORBIDDEN
                 meeting.endedAt.shouldBeNull()
             }
