@@ -243,12 +243,47 @@ class RegularDuesBillingIntegrationTests : BehaviorSpec() {
                 Then("납부 안내 공지가 등록자 이름으로 만들어지고 회차 정산에 연결된다") {
                     val notice = noticeRepository.findAllByMeetingId(meetingId, PageRequest.of(0, 20)).content.single()
                     notice.title shouldBe "[회비] 월 회비 (2099년 12월 1일)"
-                    notice.membersId shouldBe 1L
+                    notice.membersId shouldBe firstMemberId(meetingId)
                     notice.content shouldBe "회비명: 월 회비\n" +
                         "1인당 금액: 10,000원\n" +
                         "입금 계좌: 국민은행 123456789012 (김모아)\n" +
                         "납부 기한: 2099-12-08 23:59"
                     settlementRepository.findById(settlementId).orElseThrow().noticeId shouldBe notice.id
+                }
+            }
+        }
+
+        Given("정기 회비를 등록한 부관리자가 일반 구성원으로 해임되었거나 모임을 나갔을 때") {
+            When("청구하면") {
+                Then("자동 공지의 작성자는 메인 관리자다") {
+                    val demotedMeetingId = savedMeeting(memberCount = 2)
+                    val demotedId = checkNotNull(
+                        memberRepository.save(Member(meetingId = demotedMeetingId, userId = 200L, role = MemberRole.MEMBER)).id
+                    )
+                    val demotedDuesId = savedDues(demotedMeetingId, CycleType.MONTHLY, "1", postNotice = true, createdBy = demotedId)
+                    val leftMeetingId = savedMeeting(memberCount = 2)
+                    val leftDuesId = savedDues(leftMeetingId, CycleType.MONTHLY, "1", postNotice = true, createdBy = Long.MAX_VALUE)
+
+                    billingService.bill(demotedDuesId, kst("2099-12-01T09:00")).shouldNotBeNull()
+                    billingService.bill(leftDuesId, kst("2099-12-01T09:00")).shouldNotBeNull()
+
+                    noticeRepository.findAllByMeetingId(demotedMeetingId, PageRequest.of(0, 20)).content.single().membersId shouldBe
+                        firstMemberId(demotedMeetingId)
+                    noticeRepository.findAllByMeetingId(leftMeetingId, PageRequest.of(0, 20)).content.single().membersId shouldBe
+                        firstMemberId(leftMeetingId)
+                }
+            }
+            When("등록한 부관리자가 아직 부관리자이면") {
+                Then("자동 공지의 작성자는 그 부관리자다") {
+                    val meetingId = savedMeeting(memberCount = 2)
+                    val adminId = checkNotNull(
+                        memberRepository.save(Member(meetingId = meetingId, userId = 200L, role = MemberRole.ADMIN)).id
+                    )
+                    val duesId = savedDues(meetingId, CycleType.MONTHLY, "1", postNotice = true, createdBy = adminId)
+
+                    billingService.bill(duesId, kst("2099-12-01T09:00")).shouldNotBeNull()
+
+                    noticeRepository.findAllByMeetingId(meetingId, PageRequest.of(0, 20)).content.single().membersId shouldBe adminId
                 }
             }
         }
@@ -366,7 +401,7 @@ class RegularDuesBillingIntegrationTests : BehaviorSpec() {
         val meetingId = checkNotNull(meeting.id)
         repeat(memberCount) { index ->
             memberRepository.save(
-                Member(meetingId = meetingId, userId = 100L + index, role = if (index == 0) MemberRole.ADMIN else MemberRole.MEMBER)
+                Member(meetingId = meetingId, userId = 100L + index, role = if (index == 0) MemberRole.OWNER else MemberRole.MEMBER)
             )
         }
         return meetingId
@@ -380,13 +415,15 @@ class RegularDuesBillingIntegrationTests : BehaviorSpec() {
         isActive: Boolean = true,
         postNotice: Boolean = false,
         amount: Int = 10000,
-        createdAt: OffsetDateTime? = OffsetDateTime.now()
+        createdAt: OffsetDateTime? = OffsetDateTime.now(),
+        // 등록한 관리자 (기본: savedMeeting()의 첫 구성원인 메인 관리자, 구성원이 없는 모임은 청구하지 않으므로 임의 값)
+        createdBy: Long = memberRepository.findAllByMeetingIdOrderByIdAsc(meetingId).firstOrNull()?.id ?: 0L
     ): Long =
         checkNotNull(
             regularDuesRepository.save(
                 RegularDues(
                     meetingId = meetingId,
-                    createdBy = 1L,
+                    createdBy = createdBy,
                     title = "월 회비",
                     amount = amount,
                     cycleType = cycleType,
@@ -402,6 +439,8 @@ class RegularDuesBillingIntegrationTests : BehaviorSpec() {
                 )
             ).id
         )
+
+    private fun firstMemberId(meetingId: Long): Long = checkNotNull(memberRepository.findAllByMeetingIdOrderByIdAsc(meetingId).first().id)
 
     private fun settlementsOf(regularDuesId: Long): Int =
         settlementRepository.findAll().count { it.regularDuesId == regularDuesId }

@@ -1,6 +1,8 @@
 package com.teamani.moamoa.settlement.service
 
 import com.teamani.moamoa.meeting.repository.MeetingRepository
+import com.teamani.moamoa.member.entity.Member
+import com.teamani.moamoa.member.entity.MemberRole
 import com.teamani.moamoa.member.repository.MemberRepository
 import com.teamani.moamoa.notice.dto.NoticeCreateRequest
 import com.teamani.moamoa.notice.service.NoticeService
@@ -80,7 +82,8 @@ class RegularDuesBillingService(
 
         // 청구 시점의 모임 구성원 전체 (신규 가입자는 가입 후 처음 도래하는 회차부터 포함)
         // 모임 나가기와 같은 구성원 잠금으로 조회해, 조회 직후 나간 구성원의 납부 항목이 생기지 않게 함 (잠금 순서: 정기 회비 → 모임 → 구성원)
-        val memberIds = memberRepository.findAllByMeetingIdForUpdate(regularDues.meetingId).mapNotNull { it.id }
+        val members = memberRepository.findAllByMeetingIdForUpdate(regularDues.meetingId)
+        val memberIds = members.mapNotNull { it.id }
         if (memberIds.isEmpty()) {
             return null
         }
@@ -96,7 +99,7 @@ class RegularDuesBillingService(
             return null
         }
 
-        return createPeriodSettlement(regularDues, memberIds, billingDate, period, dueAt(billingDate, regularDues.dueDays))
+        return createPeriodSettlement(regularDues, members, billingDate, period, dueAt(billingDate, regularDues.dueDays))
     }
 
     // 등록 시 이번 회차 청구 (4-7 billCurrentPeriod): 이번 회차 청구일·발송 시각이 이미 지났으면 바로 회차 정산 생성
@@ -111,23 +114,24 @@ class RegularDuesBillingService(
         }
 
         // 자동 청구와 같이 구성원 잠금으로 조회 (모임 나가기와 순서대로 처리)
-        val memberIds = memberRepository.findAllByMeetingIdForUpdate(regularDues.meetingId).mapNotNull { it.id }
+        val members = memberRepository.findAllByMeetingIdForUpdate(regularDues.meetingId)
         // 원래 기한(청구일 + dueDays일 23:59)이 이미 지났으면 오늘부터 dueDays일 (다음 청구일을 넘어도 상한 없음)
         val originalDueAt = dueAt(billingDate, regularDues.dueDays)
         val dueAt = if (originalDueAt.isBefore(nowKst)) dueAt(nowKst.toLocalDate(), regularDues.dueDays) else originalDueAt
-        createPeriodSettlement(regularDues, memberIds, billingDate, billingPeriod(regularDues, billingDate), dueAt)
+        createPeriodSettlement(regularDues, members, billingDate, billingPeriod(regularDues, billingDate), dueAt)
         return true
     }
 
     // 회차 정산·납부 항목(1인당 금액 고정)·안내 공지 생성 (자동 청구와 등록 시 이번 회차 청구 공통)
     private fun createPeriodSettlement(
         regularDues: RegularDues,
-        memberIds: List<Long>,
+        members: List<Member>,
         billingDate: LocalDate,
         period: LocalDate,
         dueAt: OffsetDateTime
     ): Long {
         val regularDuesId = checkNotNull(regularDues.id) { "정기 회비 식별자가 없습니다." }
+        val memberIds = members.mapNotNull { it.id }
         val settlement = settlementRepository.save(
             Settlement(
                 meetingId = regularDues.meetingId,
@@ -146,11 +150,14 @@ class RegularDuesBillingService(
             memberIds.map { SettlementMember(settlementId = settlementId, memberId = it, amount = regularDues.amount) }
         )
 
-        // 공지 작성자는 정기 회비를 등록한 관리자, 제목 날짜는 원래 청구일
+        // 공지 작성자는 정기 회비를 등록한 관리자, 그 관리자가 모임을 떠났거나 일반 구성원으로 해임되었으면 메인 관리자
+        // 구성원 잠금으로 조회한 목록에서 고르므로 역할 변경·모임 나가기와 순서대로 처리됨. 제목 날짜는 원래 청구일
         if (regularDues.postNotice) {
+            val authorMemberId = members.firstOrNull { it.id == regularDues.createdBy && it.role.isAdmin }?.id
+                ?: checkNotNull(members.firstOrNull { it.role == MemberRole.OWNER }?.id) { "메인 관리자가 없는 모임입니다." }
             val notice = noticeService.createNoticeByMember(
                 regularDues.meetingId,
-                regularDues.createdBy,
+                authorMemberId,
                 regularDuesNotice(regularDues, settlement, billingDate)
             )
             settlement.noticeId = notice.noticeId
