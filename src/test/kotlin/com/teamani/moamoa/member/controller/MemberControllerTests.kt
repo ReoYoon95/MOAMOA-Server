@@ -5,6 +5,8 @@ import com.teamani.moamoa.global.exception.ApiException
 import com.teamani.moamoa.global.exception.ErrorCode
 import com.teamani.moamoa.member.dto.MemberLeaveResponse
 import com.teamani.moamoa.member.dto.MemberListResponse
+import com.teamani.moamoa.member.dto.MemberRoleUpdateRequest
+import com.teamani.moamoa.member.dto.MemberRoleUpdateResponse
 import com.teamani.moamoa.member.dto.MemberSummaryResponse
 import com.teamani.moamoa.member.entity.MemberRole
 import com.teamani.moamoa.member.service.MemberService
@@ -15,10 +17,12 @@ import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.delete
 import org.springframework.test.web.servlet.get
+import org.springframework.test.web.servlet.patch
 
 @WebMvcTest(controllers = [MemberController::class])
 class MemberControllerTests : BehaviorSpec() {
@@ -91,6 +95,50 @@ class MemberControllerTests : BehaviorSpec() {
                         status { isEqualTo(422) }
                         jsonPath("$.success") { value(false) }
                         jsonPath("$.error.code") { value("UNPROCESSABLE_ENTITY") }
+                    }
+                }
+            }
+        }
+
+        Given("구성원 역할 변경 요청(PATCH /v1/meetings/{meetingId}/members/{memberId}/role)이 주어졌을 때") {
+            When("메인 관리자가 허용된 역할로 요청하면") {
+                Then("200과 대상 역할·바뀐 내 역할을 반환한다") {
+                    `when`(memberService.changeRole(1L, 5L, USER_ID, MemberRoleUpdateRequest(role = "OWNER")))
+                        .thenReturn(MemberRoleUpdateResponse(memberId = 5L, role = MemberRole.OWNER, myRole = MemberRole.ADMIN))
+
+                    mockMvc.patch("/v1/meetings/1/members/5/role") {
+                        header(HttpHeaders.AUTHORIZATION, BEARER_TOKEN)
+                        contentType = MediaType.APPLICATION_JSON
+                        content = """{"role":"OWNER"}"""
+                    }.andExpect {
+                        status { isOk() }
+                        jsonPath("$.data.memberId") { value(5) }
+                        jsonPath("$.data.role") { value("OWNER") }
+                        jsonPath("$.data.myRole") { value("ADMIN") }
+                    }
+                }
+            }
+            When("role이 허용되지 않는 값이면") {
+                Then("400 VALIDATION_ERROR를 응답한다") {
+                    mockMvc.patch("/v1/meetings/1/members/5/role") {
+                        header(HttpHeaders.AUTHORIZATION, BEARER_TOKEN)
+                        contentType = MediaType.APPLICATION_JSON
+                        content = """{"role":"LEADER"}"""
+                    }.andExpect {
+                        status { isBadRequest() }
+                        jsonPath("$.error.code") { value("VALIDATION_ERROR") }
+                    }
+                }
+            }
+            When("role이 없으면") {
+                Then("400 VALIDATION_ERROR를 응답한다") {
+                    mockMvc.patch("/v1/meetings/1/members/5/role") {
+                        header(HttpHeaders.AUTHORIZATION, BEARER_TOKEN)
+                        contentType = MediaType.APPLICATION_JSON
+                        content = """{}"""
+                    }.andExpect {
+                        status { isBadRequest() }
+                        jsonPath("$.error.code") { value("VALIDATION_ERROR") }
                     }
                 }
             }

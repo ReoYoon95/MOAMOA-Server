@@ -6,6 +6,8 @@ import com.teamani.moamoa.global.exception.ErrorCode
 import com.teamani.moamoa.meeting.repository.MeetingRepository
 import com.teamani.moamoa.member.dto.MemberLeaveResponse
 import com.teamani.moamoa.member.dto.MemberListResponse
+import com.teamani.moamoa.member.dto.MemberRoleUpdateRequest
+import com.teamani.moamoa.member.dto.MemberRoleUpdateResponse
 import com.teamani.moamoa.member.dto.MemberSummaryResponse
 import com.teamani.moamoa.member.entity.Member
 import com.teamani.moamoa.member.entity.MemberRole
@@ -39,7 +41,7 @@ class MemberService(
             throw ApiException(ErrorCode.NOT_FOUND, MEETING_NOT_FOUND_MESSAGE)
         }
         return memberRepository.findByMeetingIdAndUserId(meetingId, userId)
-            ?: throw ApiException(ErrorCode.FORBIDDEN, "모임 구성원만 요청할 수 있습니다.")
+            ?: throw ApiException(ErrorCode.FORBIDDEN, MEMBER_ONLY_MESSAGE)
     }
 
     // validateMember와 같은 검증을 구성원 잠금 조회로 수행 (호출한 트랜잭션이 끝날 때까지 모임 나가기와 순서대로 처리)
@@ -49,7 +51,7 @@ class MemberService(
             throw ApiException(ErrorCode.NOT_FOUND, MEETING_NOT_FOUND_MESSAGE)
         }
         return memberRepository.findByMeetingIdAndUserIdForUpdate(meetingId, userId)
-            ?: throw ApiException(ErrorCode.FORBIDDEN, "모임 구성원만 요청할 수 있습니다.")
+            ?: throw ApiException(ErrorCode.FORBIDDEN, MEMBER_ONLY_MESSAGE)
     }
 
     // 모임 관리자 권한 검증 (모임 없음 404 → 구성원 아님·관리자(OWNER·ADMIN) 아님 403), 다른 도메인에서도 재사용
@@ -67,7 +69,7 @@ class MemberService(
     fun validateOwner(meetingId: Long, userId: Long): Member {
         val member = validateMember(meetingId, userId)
         if (member.role != MemberRole.OWNER) {
-            throw ApiException(ErrorCode.FORBIDDEN, "모임 메인 관리자만 요청할 수 있습니다.")
+            throw ApiException(ErrorCode.FORBIDDEN, OWNER_ONLY_MESSAGE)
         }
         return member
     }
@@ -89,6 +91,39 @@ class MemberService(
             )
         }
         return MemberListResponse(members = responses)
+    }
+
+    // 구성원 역할 변경(9.1-1): 부관리자 임명·해임, 메인 관리자 넘기기 (넘긴 메인 관리자는 ADMIN)
+    // 요청자와 대상을 식별자 순서대로 잠근 뒤 권한·대상을 확인해, 동시에 넘겨도 메인 관리자는 1명
+    @Transactional
+    fun changeRole(meetingId: Long, memberId: Long, userId: Long, request: MemberRoleUpdateRequest): MemberRoleUpdateResponse {
+        if (!meetingRepository.existsByIdAndEndedAtIsNull(meetingId)) {
+            throw ApiException(ErrorCode.NOT_FOUND, MEETING_NOT_FOUND_MESSAGE)
+        }
+        val requesterId = memberRepository.findIdByMeetingIdAndUserId(meetingId, userId)
+            ?: throw ApiException(ErrorCode.FORBIDDEN, MEMBER_ONLY_MESSAGE)
+
+        val locked = memberRepository.findAllByMeetingIdAndIdInForUpdate(meetingId, listOf(requesterId, memberId))
+            .associateBy { it.id }
+        // 잠그는 사이 요청자가 나갔거나 메인 관리자를 넘겼으면 403
+        val requester = locked[requesterId] ?: throw ApiException(ErrorCode.FORBIDDEN, MEMBER_ONLY_MESSAGE)
+        if (requester.role != MemberRole.OWNER) {
+            throw ApiException(ErrorCode.FORBIDDEN, OWNER_ONLY_MESSAGE)
+        }
+        if (memberId == requesterId) {
+            throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "자기 자신의 역할은 바꿀 수 없습니다.")
+        }
+        val target = locked[memberId] ?: throw ApiException(ErrorCode.NOT_FOUND, "구성원을 찾을 수 없습니다.")
+
+        val role = MemberRole.valueOf(requireNotNull(request.role) { "역할은 필수입니다." })
+        if (target.role != role) {
+            if (role == MemberRole.OWNER) {
+                requester.changeRole(MemberRole.ADMIN)
+            }
+            target.changeRole(role)
+        }
+
+        return MemberRoleUpdateResponse(memberId = memberId, role = target.role, myRole = requester.role)
     }
 
     @Transactional
@@ -147,6 +182,8 @@ class MemberService(
 
     companion object {
         const val MEETING_NOT_FOUND_MESSAGE = "모임을 찾을 수 없습니다."
+        private const val MEMBER_ONLY_MESSAGE = "모임 구성원만 요청할 수 있습니다."
+        private const val OWNER_ONLY_MESSAGE = "모임 메인 관리자만 요청할 수 있습니다."
         private const val UNPAID_SETTLEMENT_MESSAGE = "납부 완료를 제출하지 않은 정산이 있습니다."
 
         // 사용자 정보가 없는 구성원 표시 이름 (명세 공통 "탈퇴한 사용자")

@@ -11,6 +11,10 @@ interface MemberRepository : JpaRepository<Member, Long> {
 
     fun findByMeetingIdAndUserId(meetingId: Long, userId: Long): Member?
 
+    // 구성원 식별자만 조회 (엔티티를 잠그기 전에 읽어 두면 잠근 뒤에도 예전 값이 남으므로, 잠글 대상을 정할 때 사용)
+    @Query("select m.id from Member m where m.meetingId = :meetingId and m.userId = :userId")
+    fun findIdByMeetingIdAndUserId(@Param("meetingId") meetingId: Long, @Param("userId") userId: Long): Long?
+
     // 모임 나가기와 구성원 기록 저장(공지 읽음 처리)을 구성원 단위로 직렬화 (트랜잭션이 끝날 때까지 같은 구성원의 다른 요청은 대기)
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select m from Member m where m.meetingId = :meetingId and m.userId = :userId")
