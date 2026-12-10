@@ -1,9 +1,11 @@
 package com.teamani.moamoa.member.repository
 
 import com.teamani.moamoa.member.entity.Member
+import com.teamani.moamoa.member.entity.MemberRole
 import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
+import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
 
@@ -49,6 +51,17 @@ interface MemberRepository : JpaRepository<Member, Long> {
             "from Member m where m.meetingId in :meetingIds group by m.meetingId",
     )
     fun countGroupByMeetingIdIn(@Param("meetingIds") meetingIds: Collection<Long>): List<MeetingMemberCount>
+
+    // 메인 관리자가 없는 모임마다 가장 먼저 들어온 부관리자(id가 가장 작은 ADMIN)를 메인 관리자로 바꿈
+    // P1 이전에 만든 모임(관리자 1명이 ADMIN)을 보정하며, 메인 관리자가 이미 있는 모임은 건너뛰어 다시 실행해도 결과가 같음
+    @Modifying
+    @Query(
+        "update Member m set m.role = :owner where m.id in (" +
+            "select min(a.id) from Member a where a.role = :admin and not exists (" +
+            "select o.id from Member o where o.meetingId = a.meetingId and o.role = :owner" +
+            ") group by a.meetingId)",
+    )
+    fun promoteFirstAdminToOwnerWhereNoOwner(@Param("owner") owner: MemberRole, @Param("admin") admin: MemberRole): Int
 }
 
 // 모임별 구성원 수 집계 결과
