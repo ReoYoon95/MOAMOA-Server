@@ -94,7 +94,7 @@ class MemberService(
         return MemberListResponse(members = responses)
     }
 
-    // 구성원 역할 변경(9.1-1): 부관리자 임명·해임, 메인 관리자 넘기기 (넘긴 메인 관리자는 ADMIN)
+    // 구성원 역할 변경(9-1): 부관리자 임명·해임, 메인 관리자 넘기기 (넘긴 메인 관리자는 ADMIN)
     // 요청자와 대상을 식별자 순서대로 잠근 뒤 권한·대상을 확인해, 동시에 넘겨도 메인 관리자는 1명
     @Transactional
     fun changeRole(meetingId: Long, memberId: Long, userId: Long, request: MemberRoleUpdateRequest): MemberRoleUpdateResponse {

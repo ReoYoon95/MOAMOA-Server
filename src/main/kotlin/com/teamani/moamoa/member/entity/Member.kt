@@ -38,7 +38,7 @@ class Member(
     val id: Long? = null
 ) {
 
-    // 역할 변경(9.1-1): 임명·해임·메인 관리자 넘기기
+    // 역할 변경(9-1): 임명·해임·메인 관리자 넘기기
     fun changeRole(role: MemberRole) {
         this.role = role
     }

@@ -18,7 +18,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import java.util.UUID
 
-// 실제 트랜잭션·DB에서 구성원 역할 변경(9.1-1)의 임명·해임·메인 관리자 넘기기와 권한·대상 검증
+// 실제 트랜잭션·DB에서 구성원 역할 변경(9-1)의 임명·해임·메인 관리자 넘기기와 권한·대상 검증
 @SpringBootTest
 @ActiveProfiles("test")
 class MemberRoleIntegrationTests : BehaviorSpec() {
