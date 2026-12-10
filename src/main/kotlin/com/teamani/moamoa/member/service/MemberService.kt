@@ -117,6 +117,12 @@ class MemberService(
         val target = locked[memberId] ?: throw ApiException(ErrorCode.NOT_FOUND, "구성원을 찾을 수 없습니다.")
 
         val role = MemberRole.valueOf(requireNotNull(request.role) { "역할은 필수입니다." })
+        // 임시 규칙: 투표 중인 일정에 투표 기록이 있는 부관리자를 해임하면 이후 나갈 때 후보가 지워지므로 투표 확정·일정 취소 전까지 해임 불가
+        if (target.role == MemberRole.ADMIN && role == MemberRole.MEMBER &&
+            voteRepository.existsByMemberIdAndScheduleStatus(memberId, ScheduleStatus.VOTING)
+        ) {
+            throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "투표 중인 일정에 투표 기록이 있어 투표가 확정되거나 일정이 취소된 뒤 해임할 수 있습니다.")
+        }
         if (target.role != role) {
             if (role == MemberRole.OWNER) {
                 requester.changeRole(MemberRole.ADMIN)
