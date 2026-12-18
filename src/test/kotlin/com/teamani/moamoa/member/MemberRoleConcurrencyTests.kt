@@ -4,6 +4,7 @@ import com.teamani.moamoa.global.exception.ApiException
 import com.teamani.moamoa.global.exception.ErrorCode
 import com.teamani.moamoa.meeting.entity.Meeting
 import com.teamani.moamoa.meeting.repository.MeetingRepository
+import com.teamani.moamoa.meeting.service.MeetingService
 import com.teamani.moamoa.member.dto.MemberRoleUpdateRequest
 import com.teamani.moamoa.member.entity.Member
 import com.teamani.moamoa.member.entity.MemberRole
@@ -13,6 +14,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import org.mockito.ArgumentMatchers.anyCollection
 import org.mockito.ArgumentMatchers.anyLong
@@ -34,7 +36,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
-// 실제 트랜잭션·DB에서 메인 관리자 넘기기가 동시에 들어올 때 구성원 잠금으로 순서대로 처리되어 메인 관리자가 1명인지 검증
+// 실제 트랜잭션·DB에서 메인 관리자 넘기기가 다른 넘기기·모임 삭제와 동시에 들어올 때 구성원 잠금으로 순서대로 처리되는지 검증
 @SpringBootTest
 @ActiveProfiles("test")
 class MemberRoleConcurrencyTests : BehaviorSpec() {
@@ -43,6 +45,7 @@ class MemberRoleConcurrencyTests : BehaviorSpec() {
 
     @Autowired lateinit var memberService: MemberService
     @Autowired lateinit var meetingRepository: MeetingRepository
+    @Autowired lateinit var meetingService: MeetingService
 
     // 요청을 원하는 시점에 멈춰 경합 순서를 재현하기 위해 spy 사용
     @MockitoSpyBean lateinit var memberRepository: MemberRepository
@@ -85,6 +88,67 @@ class MemberRoleConcurrencyTests : BehaviorSpec() {
                     memberRepository.findById(saved.firstMemberId).orElseThrow().role shouldBe MemberRole.OWNER
                     memberRepository.findById(saved.secondMemberId).orElseThrow().role shouldBe MemberRole.MEMBER
                     memberRepository.findById(saved.ownerId).orElseThrow().role shouldBe MemberRole.ADMIN
+                }
+            }
+
+            When("메인 관리자 넘기기가 잠금을 얻은 뒤 같은 메인 관리자가 모임 삭제를 요청하면") {
+                Then("삭제는 넘기기가 끝날 때까지 기다린 뒤 요청자가 ADMIN이 되어 403이고 모임은 그대로 남는다") {
+                    val saved = savedMeeting()
+                    // 넘기기가 요청자·대상을 잠근 직후 멈춤
+                    val pause = Pause()
+                    doAnswer(afterReal(memberRepository, pause::hold))
+                        .`when`(memberRepository).findAllByMeetingIdAndIdInForUpdate(anyLong(), anyCollection())
+                    val executor = Executors.newFixedThreadPool(2)
+
+                    try {
+                        val transfer = executor.start {
+                            memberService.changeRole(saved.meetingId, saved.firstMemberId, OWNER_USER_ID, MemberRoleUpdateRequest(role = "OWNER"))
+                        }
+                        pause.awaitPaused()
+                        val delete = executor.start { meetingService.deleteMeeting(saved.meetingId, OWNER_USER_ID) }
+
+                        shouldThrow<TimeoutException> { delete.get(WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+                        pause.release()
+
+                        transfer.get(10, TimeUnit.SECONDS).shouldBeNull()
+                        (delete.get(10, TimeUnit.SECONDS) as ApiException).errorCode shouldBe ErrorCode.FORBIDDEN
+                    } finally {
+                        pause.release()
+                        executor.shutdownNow()
+                    }
+                    meetingRepository.findById(saved.meetingId).orElseThrow().endedAt.shouldBeNull()
+                    memberRepository.findById(saved.firstMemberId).orElseThrow().role shouldBe MemberRole.OWNER
+                }
+            }
+
+            When("모임 삭제가 잠금을 얻은 뒤 같은 메인 관리자가 메인 관리자 넘기기를 요청하면") {
+                Then("넘기기는 삭제가 끝날 때까지 기다린 뒤 모임이 없어 404이고 역할은 그대로다") {
+                    val saved = savedMeeting()
+                    // 삭제가 요청자를 잠근 직후 멈춤
+                    val pause = Pause()
+                    doAnswer(afterReal(memberRepository, pause::hold))
+                        .`when`(memberRepository).findByMeetingIdAndUserIdForUpdate(anyLong(), anyLong())
+                    val executor = Executors.newFixedThreadPool(2)
+
+                    try {
+                        val delete = executor.start { meetingService.deleteMeeting(saved.meetingId, OWNER_USER_ID) }
+                        pause.awaitPaused()
+                        val transfer = executor.start {
+                            memberService.changeRole(saved.meetingId, saved.firstMemberId, OWNER_USER_ID, MemberRoleUpdateRequest(role = "OWNER"))
+                        }
+
+                        shouldThrow<TimeoutException> { transfer.get(WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+                        pause.release()
+
+                        delete.get(10, TimeUnit.SECONDS).shouldBeNull()
+                        (transfer.get(10, TimeUnit.SECONDS) as ApiException).errorCode shouldBe ErrorCode.NOT_FOUND
+                    } finally {
+                        pause.release()
+                        executor.shutdownNow()
+                    }
+                    meetingRepository.findById(saved.meetingId).orElseThrow().endedAt.shouldNotBeNull()
+                    memberRepository.findById(saved.ownerId).orElseThrow().role shouldBe MemberRole.OWNER
+                    memberRepository.findById(saved.firstMemberId).orElseThrow().role shouldBe MemberRole.MEMBER
                 }
             }
         }

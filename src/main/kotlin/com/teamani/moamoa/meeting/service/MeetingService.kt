@@ -139,10 +139,11 @@ class MeetingService(
         )
     }
 
+    // 모임 → 요청자 순서로 잠근 뒤 확인 (정기 회비 청구와 같은 잠금 순서, 메인 관리자 넘기기와 동시에 들어오면 순서대로 처리)
     @Transactional
     fun updateMeeting(meetingId: Long, userId: Long, request: MeetingUpdateRequest): MeetingUpdateResponse {
-        memberService.validateOwner(meetingId, userId)
-        val meeting = findActiveMeeting(meetingId)
+        val meeting = findActiveMeetingForUpdate(meetingId)
+        memberService.validateOwnerForUpdate(meetingId, userId)
 
         // name의 Optional.empty(null 전송)는 DTO 검증에서 400 처리
         meeting.update(name = request.name?.getOrNull(), description = request.description)
@@ -154,10 +155,11 @@ class MeetingService(
         )
     }
 
+    // 수정과 같은 잠금 순서 (모임 → 요청자)
     @Transactional
     fun deleteMeeting(meetingId: Long, userId: Long): MeetingDeleteResponse {
-        memberService.validateOwner(meetingId, userId)
-        val meeting = findActiveMeeting(meetingId)
+        val meeting = findActiveMeetingForUpdate(meetingId)
+        memberService.validateOwnerForUpdate(meetingId, userId)
 
         meeting.end()
 
@@ -183,6 +185,10 @@ class MeetingService(
 
     private fun findActiveMeeting(meetingId: Long): Meeting =
         meetingRepository.findByIdAndEndedAtIsNull(meetingId)
+            ?: throw ApiException(ErrorCode.NOT_FOUND, MemberService.MEETING_NOT_FOUND_MESSAGE)
+
+    private fun findActiveMeetingForUpdate(meetingId: Long): Meeting =
+        meetingRepository.findByIdForUpdate(meetingId)?.takeIf { it.endedAt == null }
             ?: throw ApiException(ErrorCode.NOT_FOUND, MemberService.MEETING_NOT_FOUND_MESSAGE)
 
     // 위반한 제약 이름 확인 (PostgreSQL은 제약 이름 그대로, H2는 "public.<이름> INDEX ..." 형태라 포함 여부로 비교)

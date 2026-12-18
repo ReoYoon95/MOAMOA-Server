@@ -97,6 +97,11 @@ class MeetingServiceTests : BehaviorSpec({
         `when`(memberRepository.findByMeetingIdAndUserId(meetingId, adminUserId)).thenReturn(admin)
         `when`(memberRepository.findByMeetingIdAndUserId(meetingId, memberUserId)).thenReturn(member)
         `when`(memberRepository.findByMeetingIdAndUserId(meetingId, subAdminUserId)).thenReturn(subAdmin)
+        // 모임 수정·삭제는 모임 → 요청자 순서로 잠금 조회
+        `when`(meetingRepository.findByIdForUpdate(meetingId)).thenReturn(meeting)
+        `when`(memberRepository.findByMeetingIdAndUserIdForUpdate(meetingId, adminUserId)).thenReturn(admin)
+        `when`(memberRepository.findByMeetingIdAndUserIdForUpdate(meetingId, memberUserId)).thenReturn(member)
+        `when`(memberRepository.findByMeetingIdAndUserIdForUpdate(meetingId, subAdminUserId)).thenReturn(subAdmin)
     }
 
     Given("모임 생성 요청이 주어졌을 때") {

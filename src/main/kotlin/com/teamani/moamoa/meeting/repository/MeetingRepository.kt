@@ -13,7 +13,7 @@ interface MeetingRepository : JpaRepository<Meeting, Long> {
 
     fun existsByIdAndEndedAtIsNull(id: Long): Boolean
 
-    // 정기 회비 자동 청구와 모임 종료를 모임 단위로 직렬화 (트랜잭션이 끝날 때까지 같은 모임의 종료는 대기)
+    // 정기 회비 자동 청구와 모임 수정·종료를 모임 단위로 직렬화 (트랜잭션이 끝날 때까지 같은 모임의 수정·종료는 대기)
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select m from Meeting m where m.id = :id")
     fun findByIdForUpdate(id: Long): Meeting?

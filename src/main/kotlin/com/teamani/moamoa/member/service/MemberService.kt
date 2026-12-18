@@ -65,10 +65,11 @@ class MemberService(
         return member
     }
 
-    // 메인 관리자 권한 검증 (모임 없음 404 → 구성원 아님·OWNER 아님 403)
-    @Transactional(readOnly = true)
-    fun validateOwner(meetingId: Long, userId: Long): Member {
-        val member = validateMember(meetingId, userId)
+    // 메인 관리자 권한 검증을 구성원 잠금 조회로 수행 (모임 없음 404 → 구성원 아님·OWNER 아님 403)
+    // 메인 관리자 넘기기(9-1)도 요청자를 잠그므로, 모임 수정·삭제와 동시에 들어오면 순서대로 처리해 넘긴 뒤의 요청은 403 (모임 수정·삭제는 모임을 먼저 잠근 뒤 호출)
+    @Transactional
+    fun validateOwnerForUpdate(meetingId: Long, userId: Long): Member {
+        val member = validateMemberForUpdate(meetingId, userId)
         if (member.role != MemberRole.OWNER) {
             throw ApiException(ErrorCode.FORBIDDEN, OWNER_ONLY_MESSAGE)
         }
@@ -106,6 +107,10 @@ class MemberService(
 
         val locked = memberRepository.findAllByMeetingIdAndIdInForUpdate(meetingId, listOf(requesterId, memberId))
             .associateBy { it.id }
+        // 잠그는 사이 모임이 삭제됐으면 404 (모임 삭제도 요청자를 잠근 뒤 처리하므로 잠근 뒤 다시 확인)
+        if (!meetingRepository.existsByIdAndEndedAtIsNull(meetingId)) {
+            throw ApiException(ErrorCode.NOT_FOUND, MEETING_NOT_FOUND_MESSAGE)
+        }
         // 잠그는 사이 요청자가 나갔거나 메인 관리자를 넘겼으면 403
         val requester = locked[requesterId] ?: throw ApiException(ErrorCode.FORBIDDEN, MEMBER_ONLY_MESSAGE)
         if (requester.role != MemberRole.OWNER) {
