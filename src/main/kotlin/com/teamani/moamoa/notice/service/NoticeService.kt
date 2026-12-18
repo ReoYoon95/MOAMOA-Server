@@ -119,14 +119,15 @@ class NoticeService(
 
         return NoticeDeleteResponse(noticeId = noticeId)
     }
-    // 공지 고정(15-1): 모임 → 공지 순서로 잠가, 두 관리자가 동시에 다른 공지를 고정해도 나중에 처리된 공지 1개만 남김
+
+    // 공지 고정(15-1): 모임 → 요청자 → 공지 순서로 잠가, 두 관리자가 동시에 다른 공지를 고정해도 나중에 처리된 공지 1개만 남김
     @Transactional
     fun pinNotice(meetingId: Long, noticeId: Long, userId: Long): NoticePinResponse {
-        // 모임 없음·종료 404 → 구성원 아님·ADMIN 아님 403
-        memberService.validateAdmin(meetingId, userId)
-        // 잠그는 사이 모임이 삭제됐으면 404
+        // 모임 없음·종료 404
         meetingRepository.findByIdForUpdate(meetingId)?.takeIf { it.endedAt == null }
             ?: throw ApiException(ErrorCode.NOT_FOUND, MemberService.MEETING_NOT_FOUND_MESSAGE)
+        // 잠근 뒤 확인: 구성원 아님·ADMIN 아님 403 (기다리는 사이 나갔거나 권한이 바뀐 경우 포함)
+        memberService.validateAdminForUpdate(meetingId, userId)
         // 잠그는 사이 공지가 삭제됐거나 다른 모임 공지면 404
         val notice = noticeRepository.findByIdAndMeetingIdForUpdate(noticeId, meetingId)
             ?: throw ApiException(ErrorCode.NOT_FOUND, "공지사항을 찾을 수 없습니다.")
@@ -143,8 +144,8 @@ class NoticeService(
     // 공지 고정 해제(15-2): 고정되지 않은 공지도 200
     @Transactional
     fun unpinNotice(meetingId: Long, noticeId: Long, userId: Long): NoticePinResponse {
-        // 모임 없음·종료 404 → 구성원 아님·ADMIN 아님 403
-        memberService.validateAdmin(meetingId, userId)
+        // 요청자 → 공지 순서로 잠근 뒤 확인: 모임 없음·종료 404 → 구성원 아님·ADMIN 아님 403
+        memberService.validateAdminForUpdate(meetingId, userId)
         // 고정과 같은 공지 잠금으로 조회 (없거나 다른 모임 공지면 404)
         val notice = noticeRepository.findByIdAndMeetingIdForUpdate(noticeId, meetingId)
             ?: throw ApiException(ErrorCode.NOT_FOUND, "공지사항을 찾을 수 없습니다.")

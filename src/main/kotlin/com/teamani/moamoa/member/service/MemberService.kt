@@ -62,6 +62,13 @@ class MemberService(
         return member
     }
 
+    // validateAdmin과 같은 검증을 요청자 구성원 잠금 뒤 수행 (잠금을 기다리는 사이 나갔거나 권한이 바뀌었으면 403)
+    @Transactional
+    fun validateAdminForUpdate(meetingId: Long, userId: Long): Member {
+        validateMemberForUpdate(meetingId, userId)
+        return validateAdmin(meetingId, userId)
+    }
+
     @Transactional(readOnly = true)
     fun getMembers(meetingId: Long, userId: Long): MemberListResponse {
         validateMember(meetingId, userId)

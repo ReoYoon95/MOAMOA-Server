@@ -149,6 +149,26 @@ class NoticePinIntegrationTests : BehaviorSpec() {
                 }
             }
 
+            When("고정된 정산 안내 공지가 정산 수정으로 [변경] 표시되고 새 안내 공지가 올라가면") {
+                Then("기존 공지는 고정이 유지되고 새 공지는 자동으로 고정되지 않는다") {
+                    val group = savedGroup()
+                    val first = createdNotice(group)
+                    noticeService.pinNotice(group.meetingId, first, ADMIN_USER_ID)
+
+                    noticeService.markChanged(group.meetingId, first)
+                    val adminMemberId = checkNotNull(memberRepository.findByMeetingIdAndUserId(group.meetingId, ADMIN_USER_ID)?.id)
+                    val newNotice = noticeService.createNoticeByMember(
+                        group.meetingId,
+                        adminMemberId,
+                        NoticeCreateRequest(title = "새 정산 안내", content = "내용")
+                    ).noticeId
+
+                    pinnedAt(first).shouldNotBeNull()
+                    pinnedAt(newNotice).shouldBeNull()
+                    noticeRepository.findAllByMeetingIdAndPinnedAtIsNotNull(group.meetingId).map { it.id } shouldContainExactly listOf(first)
+                }
+            }
+
             When("고정된 공지를 삭제하면") {
                 Then("삭제되고 모임에 고정 공지가 남지 않는다") {
                     val group = savedGroup()

@@ -5,6 +5,8 @@ import com.teamani.moamoa.meeting.repository.MeetingRepository
 import com.teamani.moamoa.member.entity.Member
 import com.teamani.moamoa.member.entity.MemberRole
 import com.teamani.moamoa.member.repository.MemberRepository
+import com.teamani.moamoa.global.exception.ApiException
+import com.teamani.moamoa.global.exception.ErrorCode
 import com.teamani.moamoa.notice.dto.NoticeCreateRequest
 import com.teamani.moamoa.notice.repository.NoticeReadRepository
 import com.teamani.moamoa.notice.repository.NoticeRepository
@@ -15,6 +17,7 @@ import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mockingDetails
@@ -24,6 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+import org.springframework.transaction.support.TransactionTemplate
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -33,7 +37,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
-// 실제 트랜잭션·DB에서 두 관리자가 동시에 서로 다른 공지를 고정해도 모임 잠금으로 순서대로 처리되어 고정 공지가 1개인지 검증
+// 실제 트랜잭션·DB에서 두 관리자가 동시에 서로 다른 공지를 고정해도 모임 잠금으로 순서대로 처리되어 고정 공지가 1개인지,
+// 요청자가 나가는 중이면 잠근 뒤 다시 확인해 403인지 검증
 @SpringBootTest
 @ActiveProfiles("test")
 class NoticePinConcurrencyTests : BehaviorSpec() {
@@ -44,6 +49,7 @@ class NoticePinConcurrencyTests : BehaviorSpec() {
     @Autowired lateinit var noticeRepository: NoticeRepository
     @Autowired lateinit var noticeReadRepository: NoticeReadRepository
     @Autowired lateinit var memberRepository: MemberRepository
+    @Autowired lateinit var transactionTemplate: TransactionTemplate
 
     // 요청을 원하는 시점에 멈춰 경합 순서를 재현하기 위해 spy 사용
     @MockitoSpyBean lateinit var meetingRepository: MeetingRepository
@@ -87,6 +93,45 @@ class NoticePinConcurrencyTests : BehaviorSpec() {
                     noticeRepository.findById(first).orElseThrow().pinnedAt.shouldBeNull()
                     noticeRepository.findById(second).orElseThrow().pinnedAt.shouldNotBeNull()
                     noticeRepository.findAllByMeetingIdAndPinnedAtIsNotNull(meetingId).size shouldBe 1
+                }
+            }
+
+            When("관리자가 모임을 나가는 중에 같은 관리자의 고정 요청이 들어오면") {
+                Then("고정 요청은 나가기가 끝날 때까지 기다린 뒤 403이고 공지는 고정되지 않는다") {
+                    val meetingId = checkNotNull(meetingRepository.save(Meeting(name = "모아모아", inviteCode = "PINLOCK2")).id)
+                    memberRepository.save(Member(meetingId = meetingId, userId = ADMIN_USER_ID, role = MemberRole.ADMIN))
+                    memberRepository.save(Member(meetingId = meetingId, userId = SUB_ADMIN_USER_ID, role = MemberRole.ADMIN))
+                    val notice = createdNotice(meetingId)
+                    val leaving = CountDownLatch(1)
+                    val finishLeave = CountDownLatch(1)
+                    val executor = Executors.newFixedThreadPool(2)
+
+                    try {
+                        // 나가기처럼 요청자 구성원 행을 잠그고 삭제한 채 멈춤
+                        val leave = executor.start {
+                            transactionTemplate.executeWithoutResult {
+                                val member = checkNotNull(memberRepository.findByMeetingIdAndUserIdForUpdate(meetingId, SUB_ADMIN_USER_ID))
+                                memberRepository.delete(member)
+                                memberRepository.flush()
+                                leaving.countDown()
+                                finishLeave.await(5, TimeUnit.SECONDS)
+                            }
+                        }
+                        leaving.await(5, TimeUnit.SECONDS) shouldBe true
+                        val pin = executor.start { noticeService.pinNotice(meetingId, notice, SUB_ADMIN_USER_ID) }
+
+                        shouldThrow<TimeoutException> { pin.get(WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+                        finishLeave.countDown()
+
+                        leave.get(10, TimeUnit.SECONDS).shouldBeNull()
+                        val error = pin.get(10, TimeUnit.SECONDS)
+                        error.shouldBeInstanceOf<ApiException>()
+                        error.errorCode shouldBe ErrorCode.FORBIDDEN
+                    } finally {
+                        finishLeave.countDown()
+                        executor.shutdownNow()
+                    }
+                    noticeRepository.findById(notice).orElseThrow().pinnedAt.shouldBeNull()
                 }
             }
         }
