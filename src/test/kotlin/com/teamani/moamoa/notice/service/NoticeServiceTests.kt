@@ -33,7 +33,6 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.data.domain.PageImpl
 import org.springframework.data.domain.PageRequest
-import org.springframework.data.domain.Sort
 import java.time.OffsetDateTime
 import java.util.Optional
 
@@ -158,7 +157,7 @@ class NoticeServiceTests : BehaviorSpec({
         val userId = 1L
         val page = 0
         val size = 20
-        val pageable = PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")))
+        val pageable = PageRequest.of(page, size)
         val now = OffsetDateTime.parse("2026-10-07T01:00:00Z")
 
         val noticeList = listOf(
@@ -197,7 +196,7 @@ class NoticeServiceTests : BehaviorSpec({
         val users: AppUserRepository = mock(AppUserRepository::class.java)
         val service = NoticeService(repository, settlementRepository, noticeReadRepository, memberService, members, users, mock(MeetingRepository::class.java))
         val meetingId = 1L
-        val pageable = PageRequest.of(0, 20, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")))
+        val pageable = PageRequest.of(0, 20)
         val notices = listOf(
             Notice(id = 31L, meetingId = meetingId, membersId = 3L, title = "남은 작성자", content = "내용"),
             Notice(id = 30L, meetingId = meetingId, membersId = 7L, title = "나간 작성자", content = "내용"),
@@ -237,14 +236,13 @@ class NoticeServiceTests : BehaviorSpec({
 
     Given("공지 목록 조회의 페이징 경계 상황이 주어졌을 때") {
         val meetingId = 1L
-        val sort = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))
 
         fun notices(vararg ids: Long) = ids.map { id ->
             Notice(id = id, meetingId = meetingId, membersId = 1L, title = "공지 $id", content = "내용")
         }
 
         When("공지가 하나도 없으면") {
-            val pageable = PageRequest.of(0, 20, sort)
+            val pageable = PageRequest.of(0, 20)
             `when`(noticeRepository.findAllByMeetingId(meetingId, pageable))
                 .thenReturn(PageImpl(emptyList(), pageable, 0L))
             val response = noticeService.getNotices(meetingId, 0, 20, 1L)
@@ -256,7 +254,7 @@ class NoticeServiceTests : BehaviorSpec({
         }
 
         When("다음 페이지가 남아 있으면 (전체 5개, page=0, size=2)") {
-            val pageable = PageRequest.of(0, 2, sort)
+            val pageable = PageRequest.of(0, 2)
             `when`(noticeRepository.findAllByMeetingId(meetingId, pageable))
                 .thenReturn(PageImpl(notices(5L, 4L), pageable, 5L))
             val response = noticeService.getNotices(meetingId, 0, 2, 1L)
@@ -270,7 +268,7 @@ class NoticeServiceTests : BehaviorSpec({
         }
 
         When("마지막 페이지를 조회하면 (전체 5개, page=2, size=2)") {
-            val pageable = PageRequest.of(2, 2, sort)
+            val pageable = PageRequest.of(2, 2)
             `when`(noticeRepository.findAllByMeetingId(meetingId, pageable))
                 .thenReturn(PageImpl(notices(1L), pageable, 5L))
             val response = noticeService.getNotices(meetingId, 2, 2, 1L)

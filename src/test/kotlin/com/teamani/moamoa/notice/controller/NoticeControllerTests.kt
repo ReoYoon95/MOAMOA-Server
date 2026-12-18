@@ -151,6 +151,7 @@ class NoticeControllerTests : BehaviorSpec({
             content = "10월 회비는 10일까지 납부 부탁드립니다.",
             author = NoticeAuthorResponse(memberId = 3L, userName = "김모아", profileColor = ProfileColor.BLUE),
             settlementId = 40L,
+            isPinned = true,
             createdAt = now
         )
 
@@ -172,6 +173,7 @@ class NoticeControllerTests : BehaviorSpec({
                     .andExpect(jsonPath("$.data.author.userName").value("김모아"))
                     .andExpect(jsonPath("$.data.author.profileColor").value("BLUE"))
                     .andExpect(jsonPath("$.data.settlementId").value(40L))
+                    .andExpect(jsonPath("$.data.isPinned").value(true))
                     .andExpect(jsonPath("$.data.createdAt").exists())
                     .andExpect(jsonPath("$.error").doesNotExist())
                     .andExpect(jsonPath("$.timestamp").exists())
@@ -192,6 +194,7 @@ class NoticeControllerTests : BehaviorSpec({
                     author = NoticeAuthorResponse(memberId = 3L, userName = "탈퇴한 사용자", profileColor = ProfileColor.LIGHT_BLUE),
                     readCount = 6,
                     totalCount = 8,
+                    isPinned = false,
                     createdAt = now
                 )
             ),
@@ -220,6 +223,7 @@ class NoticeControllerTests : BehaviorSpec({
                     .andExpect(jsonPath("$.data.notices[0].author.profileColor").value("LIGHT_BLUE"))
                     .andExpect(jsonPath("$.data.notices[0].readCount").value(6))
                     .andExpect(jsonPath("$.data.notices[0].totalCount").value(8))
+                    .andExpect(jsonPath("$.data.notices[0].isPinned").value(false))
                     .andExpect(jsonPath("$.data.notices[0].createdAt").exists())
                     .andExpect(jsonPath("$.data.page").value(0))
                     .andExpect(jsonPath("$.data.size").value(20))

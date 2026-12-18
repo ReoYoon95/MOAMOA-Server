@@ -15,6 +15,7 @@ import com.teamani.moamoa.notice.service.NoticeService
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -157,6 +158,53 @@ class NoticePinIntegrationTests : BehaviorSpec() {
                     noticeService.deleteNotice(group.meetingId, first, ADMIN_USER_ID)
 
                     noticeRepository.findAllByMeetingIdAndPinnedAtIsNotNull(group.meetingId) shouldBe emptyList()
+                }
+            }
+        }
+
+        Given("공지 5개 중 가운데 공지가 고정된 모임에서 페이지 크기 2로 목록을 조회할 때") {
+            When("첫 페이지부터 마지막 페이지까지 조회하면") {
+                Then("고정 공지가 첫 페이지 맨 위에 한 번만 나오고(페이지 크기에 포함) 나머지는 최신순이다") {
+                    val group = savedGroup()
+                    val notices = (1..5).map { createdNotice(group) }
+                    noticeService.pinNotice(group.meetingId, notices[2], ADMIN_USER_ID)
+
+                    val pages = (0..2).map { noticeService.getNotices(group.meetingId, it, 2, MEMBER_USER_ID) }
+
+                    pages.map { page -> page.notices.map { it.noticeId } } shouldContainExactly listOf(
+                        listOf(notices[2], notices[4]),
+                        listOf(notices[3], notices[1]),
+                        listOf(notices[0])
+                    )
+                    pages[0].notices.map { it.isPinned } shouldContainExactly listOf(true, false)
+                    pages.flatMap { it.notices }.count { it.isPinned } shouldBe 1
+                    pages.map { it.hasNext } shouldContainExactly listOf(true, true, false)
+                }
+            }
+
+            When("고정을 해제하고 다시 조회하면") {
+                Then("모든 공지가 최신순으로 돌아가고 isPinned는 모두 false다") {
+                    val group = savedGroup()
+                    val notices = (1..3).map { createdNotice(group) }
+                    noticeService.pinNotice(group.meetingId, notices[0], ADMIN_USER_ID)
+                    noticeService.unpinNotice(group.meetingId, notices[0], ADMIN_USER_ID)
+
+                    val page = noticeService.getNotices(group.meetingId, 0, 20, MEMBER_USER_ID)
+
+                    page.notices.map { it.noticeId } shouldContainExactly notices.reversed()
+                    page.notices.none { it.isPinned } shouldBe true
+                }
+            }
+
+            When("구성원이 공지 상세를 조회하면") {
+                Then("고정 공지는 isPinned true, 나머지는 false다") {
+                    val group = savedGroup()
+                    val pinned = createdNotice(group)
+                    val normal = createdNotice(group)
+                    noticeService.pinNotice(group.meetingId, pinned, ADMIN_USER_ID)
+
+                    noticeService.getNoticeDetail(group.meetingId, pinned, MEMBER_USER_ID).isPinned shouldBe true
+                    noticeService.getNoticeDetail(group.meetingId, normal, MEMBER_USER_ID).isPinned shouldBe false
                 }
             }
         }

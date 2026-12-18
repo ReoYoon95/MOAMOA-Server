@@ -46,6 +46,8 @@ data class NoticeDetailResponse(
     val author: NoticeAuthorResponse,
     // 정산·정기 회비 안내 공지에 연결된 정산 ID (없으면 null)
     val settlementId: Long?,
+    // 고정 공지(15-1) 여부
+    val isPinned: Boolean,
     val createdAt: OffsetDateTime
 )
 
@@ -57,6 +59,8 @@ data class NoticeSummaryResponse(
     val readCount: Int,
     // 현재 모임 구성원 수
     val totalCount: Int,
+    // 고정 공지(15-1) 여부
+    val isPinned: Boolean,
     val createdAt: OffsetDateTime
 )
 

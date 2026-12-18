@@ -9,7 +9,13 @@ import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 
 interface NoticeRepository : JpaRepository<Notice, Long> {
-    // 특정 모임의 공지 목록을 페이징하여 조회
+    // 특정 모임의 공지 목록을 페이징하여 조회 (명세 3-2: 고정 공지 먼저, 그다음 최신순)
+    // 고정 여부를 CASE로 정렬: pinned_at DESC만 쓰면 PostgreSQL은 NULL(고정 아님)을 맨 앞에 둠
+    @Query(
+        "select n from Notice n where n.meetingId = :meetingId " +
+            "order by case when n.pinnedAt is null then 1 else 0 end, n.createdAt desc, n.id desc",
+        countQuery = "select count(n) from Notice n where n.meetingId = :meetingId"
+    )
     fun findAllByMeetingId(meetingId: Long, pageable: Pageable): Page<Notice>
 
     // 모임의 고정 공지 조회 (모임당 최대 1개)

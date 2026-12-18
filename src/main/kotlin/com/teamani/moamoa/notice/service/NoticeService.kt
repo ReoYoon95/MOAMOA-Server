@@ -27,7 +27,6 @@ import com.teamani.moamoa.settlement.repository.SettlementRepository
 import com.teamani.moamoa.user.entity.ProfileColor
 import com.teamani.moamoa.user.repository.AppUserRepository
 import org.springframework.data.domain.PageRequest
-import org.springframework.data.domain.Sort
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.ZoneOffset
@@ -170,6 +169,7 @@ class NoticeService(
             content = notice.content,
             author = authorsOf(meetingId, listOf(notice.membersId)).getValue(notice.membersId),
             settlementId = settlementRepository.findFirstByNoticeId(noticeId)?.id,
+            isPinned = notice.pinnedAt != null,
             createdAt = notice.createdAt.withOffsetSameInstant(KST)
         )
     }
@@ -184,7 +184,8 @@ class NoticeService(
         // 모임 없음·종료 404 → 구성원 아님 403
         memberService.validateMember(meetingId, currentUserId)
 
-        val pageable = PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")))
+        // 고정 공지(모임당 최대 1개)를 첫 페이지 맨 위에, 나머지는 최신순 (정렬은 쿼리에서, 고정 공지도 페이지 크기에 포함)
+        val pageable = PageRequest.of(page, size)
         val noticePage = noticeRepository.findAllByMeetingId(meetingId, pageable)
 
         // 공지마다 집계 쿼리가 반복되지 않도록 페이지의 공지 읽음 수를 한 번에 조회
@@ -206,6 +207,7 @@ class NoticeService(
                 author = authors.getValue(notice.membersId),
                 readCount = readCounts[noticeId] ?: 0,
                 totalCount = totalCount,
+                isPinned = notice.pinnedAt != null,
                 createdAt = notice.createdAt.withOffsetSameInstant(KST)
             )
         }
