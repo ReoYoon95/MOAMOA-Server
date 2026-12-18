@@ -2,6 +2,7 @@ package com.teamani.moamoa.notice.service
 
 import com.teamani.moamoa.global.exception.ApiException
 import com.teamani.moamoa.global.exception.ErrorCode
+import com.teamani.moamoa.meeting.repository.MeetingRepository
 import com.teamani.moamoa.member.entity.Member
 import com.teamani.moamoa.member.entity.MemberRole
 import com.teamani.moamoa.member.repository.MemberRepository
@@ -46,7 +47,7 @@ class NoticeServiceTests : BehaviorSpec({
     val appUserRepository: AppUserRepository = mock(AppUserRepository::class.java)
 
     fun noticeService(repository: NoticeRepository) =
-        NoticeService(repository, settlementRepository, noticeReadRepository, memberService, memberRepository, appUserRepository)
+        NoticeService(repository, settlementRepository, noticeReadRepository, memberService, memberRepository, appUserRepository, mock(MeetingRepository::class.java))
 
     val noticeService = noticeService(noticeRepository)
 
@@ -194,7 +195,7 @@ class NoticeServiceTests : BehaviorSpec({
         val repository: NoticeRepository = mock(NoticeRepository::class.java)
         val members: MemberRepository = mock(MemberRepository::class.java)
         val users: AppUserRepository = mock(AppUserRepository::class.java)
-        val service = NoticeService(repository, settlementRepository, noticeReadRepository, memberService, members, users)
+        val service = NoticeService(repository, settlementRepository, noticeReadRepository, memberService, members, users, mock(MeetingRepository::class.java))
         val meetingId = 1L
         val pageable = PageRequest.of(0, 20, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")))
         val notices = listOf(

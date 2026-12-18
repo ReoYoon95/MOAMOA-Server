@@ -35,6 +35,10 @@ class Notice(
     @Column(nullable = true)
     var endedAt: OffsetDateTime? = null,
 
+    // 고정 일시 (NULL이면 고정 아님, 모임마다 최대 1개)
+    @Column(nullable = true)
+    var pinnedAt: OffsetDateTime? = null,
+
     // 기본 키 (PK)
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -45,5 +49,16 @@ class Notice(
     fun update(title: String?, content: String?) {
         title?.let { this.title = it }
         content?.let { this.content = it }
+    }
+
+    // 이미 고정된 공지는 고정 일시 유지
+    fun pin() {
+        if (pinnedAt == null) {
+            pinnedAt = OffsetDateTime.now()
+        }
+    }
+
+    fun unpin() {
+        pinnedAt = null
     }
 }

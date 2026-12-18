@@ -4,6 +4,7 @@ import com.teamani.moamoa.global.auth.JwtTokenProvider
 import com.teamani.moamoa.global.exception.ApiException
 import com.teamani.moamoa.global.exception.ErrorCode
 import com.teamani.moamoa.notice.dto.NoticeListResponse
+import com.teamani.moamoa.notice.dto.NoticePinResponse
 import com.teamani.moamoa.notice.dto.NoticeUpdateRequest
 import com.teamani.moamoa.notice.dto.NoticeUpdateResponse
 import com.teamani.moamoa.notice.service.NoticeService
@@ -16,8 +17,10 @@ import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.delete
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.patch
+import org.springframework.test.web.servlet.post
 import java.util.Optional
 
 // 실제 Spring MVC 설정(요청 검증 + GlobalExceptionHandler)으로 목록 조회 페이징 파라미터와 수정 API 응답 형식을 검증
@@ -179,6 +182,38 @@ class NoticeControllerWebMvcTests : BehaviorSpec() {
                         jsonPath("$.success") { value(false) }
                         jsonPath("$.data") { value(null as Any?) }
                         jsonPath("$.error.code") { value("NOT_FOUND") }
+                    }
+                }
+            }
+        }
+
+        Given("공지 고정(POST)·해제(DELETE /v1/meetings/{meetingId}/notices/{noticeId}/pin) 요청이 주어졌을 때") {
+            When("고정 API를 호출하면") {
+                Then("200 OK와 공통 응답 형식으로 isPinned true를 반환한다") {
+                    `when`(noticeService.pinNotice(1L, 30L, 1L)).thenReturn(NoticePinResponse(noticeId = 30L, isPinned = true))
+
+                    mockMvc.post("/v1/meetings/1/notices/30/pin") {
+                        header(HttpHeaders.AUTHORIZATION, BEARER_TOKEN)
+                    }.andExpect {
+                        status { isOk() }
+                        jsonPath("$.success") { value(true) }
+                        jsonPath("$.data.noticeId") { value(30) }
+                        jsonPath("$.data.isPinned") { value(true) }
+                        jsonPath("$.error") { value(null as Any?) }
+                    }
+                }
+            }
+
+            When("해제 API를 호출하면") {
+                Then("200 OK와 공통 응답 형식으로 isPinned false를 반환한다") {
+                    `when`(noticeService.unpinNotice(1L, 30L, 1L)).thenReturn(NoticePinResponse(noticeId = 30L, isPinned = false))
+
+                    mockMvc.delete("/v1/meetings/1/notices/30/pin") {
+                        header(HttpHeaders.AUTHORIZATION, BEARER_TOKEN)
+                    }.andExpect {
+                        status { isOk() }
+                        jsonPath("$.data.noticeId") { value(30) }
+                        jsonPath("$.data.isPinned") { value(false) }
                     }
                 }
             }
