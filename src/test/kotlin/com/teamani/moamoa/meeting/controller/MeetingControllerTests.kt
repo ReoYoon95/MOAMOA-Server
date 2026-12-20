@@ -18,6 +18,7 @@ import com.teamani.moamoa.meeting.service.MeetingService
 import com.teamani.moamoa.member.entity.MemberRole
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
+import org.hamcrest.Matchers.containsString
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
@@ -371,6 +372,38 @@ class MeetingControllerTests : BehaviorSpec() {
                     }.andExpect {
                         status { isOk() }
                         jsonPath("$.data.inviteCode") { value("A1B2C3D4") }
+                    }
+                }
+            }
+        }
+
+        Given("초대코드 재발급 요청(POST /v1/meetings/{meetingId}/invite-code)이 주어졌을 때") {
+            When("관리자가 요청하면") {
+                Then("200과 새 초대코드를 반환한다") {
+                    `when`(meetingService.reissueInviteCode(1L, USER_ID)).thenReturn(MeetingInviteCodeResponse("Q7W8E9R0"))
+
+                    mockMvc.post("/v1/meetings/1/invite-code") {
+                        header(HttpHeaders.AUTHORIZATION, BEARER_TOKEN)
+                    }.andExpect {
+                        status { isOk() }
+                        jsonPath("$.success") { value(true) }
+                        jsonPath("$.data.inviteCode") { value("Q7W8E9R0") }
+                    }
+                }
+            }
+        }
+
+        Given("초대코드 비활성화 요청(DELETE /v1/meetings/{meetingId}/invite-code)이 주어졌을 때") {
+            When("관리자가 요청하면") {
+                Then("200과 inviteCode null을 반환한다") {
+                    `when`(meetingService.disableInviteCode(1L, USER_ID)).thenReturn(MeetingInviteCodeResponse(null))
+
+                    mockMvc.delete("/v1/meetings/1/invite-code") {
+                        header(HttpHeaders.AUTHORIZATION, BEARER_TOKEN)
+                    }.andExpect {
+                        status { isOk() }
+                        jsonPath("$.success") { value(true) }
+                        content { string(containsString("\"inviteCode\":null")) }
                     }
                 }
             }

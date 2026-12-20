@@ -99,4 +99,24 @@ class MeetingController(
 
         return ResponseEntity.ok(CommonResponse(data = response))
     }
+
+    @PostMapping("/v1/meetings/{meetingId}/invite-code")
+    fun reissueInviteCode(
+        @CurrentUserId currentUserId: Long,
+        @PathVariable meetingId: Long
+    ): ResponseEntity<CommonResponse<MeetingInviteCodeResponse>> {
+        val response: MeetingInviteCodeResponse = meetingService.reissueInviteCode(meetingId, currentUserId)
+
+        return ResponseEntity.ok(CommonResponse(data = response))
+    }
+
+    @DeleteMapping("/v1/meetings/{meetingId}/invite-code")
+    fun disableInviteCode(
+        @CurrentUserId currentUserId: Long,
+        @PathVariable meetingId: Long
+    ): ResponseEntity<CommonResponse<MeetingInviteCodeResponse>> {
+        val response: MeetingInviteCodeResponse = meetingService.disableInviteCode(meetingId, currentUserId)
+
+        return ResponseEntity.ok(CommonResponse(data = response))
+    }
 }

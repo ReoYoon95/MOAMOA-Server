@@ -38,12 +38,13 @@ class MeetingService(
     @Transactional
     fun createMeeting(userId: Long, request: MeetingCreateRequest): MeetingCreateResponse {
         lockActiveUser(userId)
+        val inviteCode = generateInviteCode()
         val meeting = try {
             meetingRepository.saveAndFlush(
                 Meeting(
                     name = requireNotNull(request.name) { "모임명은 필수입니다." },
                     description = request.description,
-                    inviteCode = generateInviteCode()
+                    inviteCode = inviteCode
                 )
             )
         } catch (ex: DataIntegrityViolationException) {
@@ -61,7 +62,7 @@ class MeetingService(
         return MeetingCreateResponse(
             meetingId = meetingId,
             name = meeting.name,
-            inviteCode = meeting.inviteCode,
+            inviteCode = inviteCode,
             myRole = MemberRole.OWNER
         )
     }
@@ -172,6 +173,38 @@ class MeetingService(
         val meeting = findActiveMeeting(meetingId)
 
         return MeetingInviteCodeResponse(inviteCode = meeting.inviteCode)
+    }
+
+    // 초대코드 재발급(13-1): 모임 수정·삭제와 같은 잠금 순서(모임 → 요청자)로 차례대로 처리, 잠근 뒤 모임이 삭제됐으면 404
+    @Transactional
+    fun reissueInviteCode(meetingId: Long, userId: Long): MeetingInviteCodeResponse {
+        val meeting = findActiveMeetingForUpdate(meetingId)
+        memberService.validateAdminForUpdate(meetingId, userId)
+
+        val inviteCode = generateInviteCode()
+        meeting.reissueInviteCode(inviteCode)
+        try {
+            meetingRepository.saveAndFlush(meeting)
+        } catch (ex: DataIntegrityViolationException) {
+            // 모임 생성과 같이, 중복 확인 직후 다른 요청이 같은 초대코드를 먼저 저장한 경우 409
+            if (!ex.violates(Meeting.UK_INVITE_CODE)) {
+                throw ex
+            }
+            throw ApiException(ErrorCode.CONFLICT, INVITE_CODE_CONFLICT_MESSAGE)
+        }
+
+        return MeetingInviteCodeResponse(inviteCode = inviteCode)
+    }
+
+    // 초대코드 비활성화(13-2): 재발급과 같은 잠금 순서, 이미 비활성화된 상태여도 성공
+    @Transactional
+    fun disableInviteCode(meetingId: Long, userId: Long): MeetingInviteCodeResponse {
+        val meeting = findActiveMeetingForUpdate(meetingId)
+        memberService.validateAdminForUpdate(meetingId, userId)
+
+        meeting.disableInviteCode()
+
+        return MeetingInviteCodeResponse(inviteCode = null)
     }
 
     // 모임 생성·가입은 구성원 확인이 없어 탈퇴 전에 받은 액세스 토큰으로도 요청할 수 있으므로 탈퇴한 사용자는 401

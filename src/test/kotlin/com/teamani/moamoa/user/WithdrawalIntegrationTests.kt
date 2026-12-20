@@ -344,7 +344,7 @@ class WithdrawalIntegrationTests : BehaviorSpec() {
         meetingService.createMeeting(admin.userId, MeetingCreateRequest(name = "모아모아")).meetingId
 
     private fun inviteCode(meetingId: Long, admin: SignedUp): String =
-        meetingService.getInviteCode(meetingId, admin.userId).inviteCode
+        checkNotNull(meetingService.getInviteCode(meetingId, admin.userId).inviteCode)
 
     private fun memberId(meetingId: Long, user: SignedUp): Long =
         checkNotNull(memberRepository.findByMeetingIdAndUserId(meetingId, user.userId)?.id)

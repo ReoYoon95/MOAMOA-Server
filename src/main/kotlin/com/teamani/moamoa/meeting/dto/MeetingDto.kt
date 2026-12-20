@@ -79,6 +79,7 @@ data class MeetingDeleteResponse(
     val meetingId: Long
 )
 
+// 초대코드 조회·재발급·비활성화 응답 (비활성화 상태면 inviteCode는 null)
 data class MeetingInviteCodeResponse(
-    val inviteCode: String
+    val inviteCode: String?
 )

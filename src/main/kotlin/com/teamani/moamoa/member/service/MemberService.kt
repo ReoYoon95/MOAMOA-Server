@@ -59,10 +59,23 @@ class MemberService(
     @Transactional(readOnly = true)
     fun validateAdmin(meetingId: Long, userId: Long): Member {
         val member = validateMember(meetingId, userId)
+        requireAdmin(member)
+        return member
+    }
+
+    // validateAdmin과 같은 검증을 요청자 구성원 잠금 뒤 수행 (잠금을 기다리는 사이 나갔거나 권한이 바뀌었으면 403)
+    @Transactional
+    fun validateAdminForUpdate(meetingId: Long, userId: Long): Member {
+        val member = validateMemberForUpdate(meetingId, userId)
+        requireAdmin(member)
+        return member
+    }
+
+    // 관리자 권한 확인 (관리자가 아니면 403), validateAdmin·validateAdminForUpdate 공통
+    private fun requireAdmin(member: Member) {
         if (!member.role.isAdmin) {
             throw ApiException(ErrorCode.FORBIDDEN, "모임 관리자만 요청할 수 있습니다.")
         }
-        return member
     }
 
     // 메인 관리자 권한 검증을 구성원 잠금 조회로 수행 (모임 없음 404 → 구성원 아님·OWNER 아님 403)

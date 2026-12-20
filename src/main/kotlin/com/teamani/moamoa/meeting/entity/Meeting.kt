@@ -27,9 +27,9 @@ class Meeting(
     @Column(nullable = true, columnDefinition = "text")
     var description: String? = null,
 
-    // 모임 초대코드 (모임별 고유값)
-    @Column(nullable = false, length = 20)
-    val inviteCode: String,
+    // 모임 초대코드 (모임별 고유값, NULL이면 비활성화 상태)
+    @Column(nullable = true, length = 20)
+    var inviteCode: String?,
 
     @Column(nullable = false, updatable = false)
     val createdAt: OffsetDateTime = OffsetDateTime.now(),
@@ -48,6 +48,16 @@ class Meeting(
     fun update(name: String?, description: Optional<String>?) {
         name?.let { this.name = it }
         description?.let { this.description = it.getOrNull() }
+    }
+
+    // 초대코드를 새 코드로 교체 (이전 코드는 남기지 않음, 비활성화 상태도 풀림)
+    fun reissueInviteCode(inviteCode: String) {
+        this.inviteCode = inviteCode
+    }
+
+    // 초대코드 비활성화 (어떤 코드로도 가입 불가, 재발급으로만 풀림)
+    fun disableInviteCode() {
+        inviteCode = null
     }
 
     // 종료 일시 기록으로 모임 삭제 처리 (soft delete)
