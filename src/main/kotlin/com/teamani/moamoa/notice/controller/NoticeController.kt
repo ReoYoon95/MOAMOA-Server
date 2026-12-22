@@ -7,6 +7,7 @@ import com.teamani.moamoa.notice.dto.NoticeCreateResponse
 import com.teamani.moamoa.notice.dto.NoticeDeleteResponse
 import com.teamani.moamoa.notice.dto.NoticeDetailResponse
 import com.teamani.moamoa.notice.dto.NoticeListResponse
+import com.teamani.moamoa.notice.dto.NoticePinResponse
 import com.teamani.moamoa.notice.dto.NoticeReadResponse
 import com.teamani.moamoa.notice.dto.NoticeReadStatusResponse
 import com.teamani.moamoa.notice.dto.NoticeUpdateRequest
@@ -87,6 +88,28 @@ class NoticeController(
         @Valid @RequestBody request: NoticeUpdateRequest
     ): ResponseEntity<CommonResponse<NoticeUpdateResponse>> {
         val response: NoticeUpdateResponse = noticeService.updateNotice(meetingId, noticeId, currentUserId, request)
+
+        return ResponseEntity.ok(CommonResponse(data = response))
+    }
+
+    @PostMapping("/{noticeId}/pin")
+    fun pinNotice(
+        @CurrentUserId currentUserId: Long,
+        @PathVariable meetingId: Long,
+        @PathVariable noticeId: Long
+    ): ResponseEntity<CommonResponse<NoticePinResponse>> {
+        val response: NoticePinResponse = noticeService.pinNotice(meetingId, noticeId, currentUserId)
+
+        return ResponseEntity.ok(CommonResponse(data = response))
+    }
+
+    @DeleteMapping("/{noticeId}/pin")
+    fun unpinNotice(
+        @CurrentUserId currentUserId: Long,
+        @PathVariable meetingId: Long,
+        @PathVariable noticeId: Long
+    ): ResponseEntity<CommonResponse<NoticePinResponse>> {
+        val response: NoticePinResponse = noticeService.unpinNotice(meetingId, noticeId, currentUserId)
 
         return ResponseEntity.ok(CommonResponse(data = response))
     }

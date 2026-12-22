@@ -26,6 +26,12 @@ data class NoticeDeleteResponse(
     val noticeId: Long
 )
 
+// 공지 고정(15-1)·해제(15-2) 응답
+data class NoticePinResponse(
+    val noticeId: Long,
+    val isPinned: Boolean
+)
+
 // 공지 작성자 (작성자가 모임을 나갔거나 탈퇴했으면 userName은 "탈퇴한 사용자", profileColor는 기본값)
 data class NoticeAuthorResponse(
     val memberId: Long,
@@ -40,6 +46,8 @@ data class NoticeDetailResponse(
     val author: NoticeAuthorResponse,
     // 정산·정기 회비 안내 공지에 연결된 정산 ID (없으면 null)
     val settlementId: Long?,
+    // 고정 공지(15-1) 여부
+    val isPinned: Boolean,
     val createdAt: OffsetDateTime
 )
 
@@ -51,6 +59,8 @@ data class NoticeSummaryResponse(
     val readCount: Int,
     // 현재 모임 구성원 수
     val totalCount: Int,
+    // 고정 공지(15-1) 여부
+    val isPinned: Boolean,
     val createdAt: OffsetDateTime
 )
 

@@ -2,6 +2,7 @@ package com.teamani.moamoa.notice.service
 
 import com.teamani.moamoa.global.exception.ApiException
 import com.teamani.moamoa.global.exception.ErrorCode
+import com.teamani.moamoa.meeting.repository.MeetingRepository
 import com.teamani.moamoa.member.repository.MemberRepository
 import com.teamani.moamoa.member.service.MemberService
 import com.teamani.moamoa.notice.dto.NoticeAuthorResponse
@@ -10,6 +11,7 @@ import com.teamani.moamoa.notice.dto.NoticeCreateResponse
 import com.teamani.moamoa.notice.dto.NoticeDeleteResponse
 import com.teamani.moamoa.notice.dto.NoticeDetailResponse
 import com.teamani.moamoa.notice.dto.NoticeListResponse
+import com.teamani.moamoa.notice.dto.NoticePinResponse
 import com.teamani.moamoa.notice.dto.NoticeReadMemberResponse
 import com.teamani.moamoa.notice.dto.NoticeReadResponse
 import com.teamani.moamoa.notice.dto.NoticeReadStatusResponse
@@ -25,7 +27,6 @@ import com.teamani.moamoa.settlement.repository.SettlementRepository
 import com.teamani.moamoa.user.entity.ProfileColor
 import com.teamani.moamoa.user.repository.AppUserRepository
 import org.springframework.data.domain.PageRequest
-import org.springframework.data.domain.Sort
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.ZoneOffset
@@ -38,7 +39,8 @@ class NoticeService(
     private val noticeReadRepository: NoticeReadRepository,
     private val memberService: MemberService,
     private val memberRepository: MemberRepository,
-    private val appUserRepository: AppUserRepository
+    private val appUserRepository: AppUserRepository,
+    private val meetingRepository: MeetingRepository
 ) {
 
     // 공지 작성 API(3-1): 요청한 사용자의 구성원 ID를 작성자로 저장
@@ -117,6 +119,42 @@ class NoticeService(
 
         return NoticeDeleteResponse(noticeId = noticeId)
     }
+
+    // 공지 고정(15-1): 모임 → 요청자 → 공지 → 기존 고정 공지 순서로 잠가, 두 관리자가 동시에 다른 공지를 고정해도 나중에 처리된 공지 1개만 남김
+    @Transactional
+    fun pinNotice(meetingId: Long, noticeId: Long, userId: Long): NoticePinResponse {
+        // 모임 없음·종료 404
+        meetingRepository.findByIdForUpdate(meetingId)?.takeIf { it.endedAt == null }
+            ?: throw ApiException(ErrorCode.NOT_FOUND, MemberService.MEETING_NOT_FOUND_MESSAGE)
+        // 잠근 뒤 확인: 구성원 아님·ADMIN 아님 403 (기다리는 사이 나갔거나 권한이 바뀐 경우 포함)
+        memberService.validateAdminForUpdate(meetingId, userId)
+        // 잠그는 사이 공지가 삭제됐거나 다른 모임 공지면 404
+        val notice = noticeRepository.findByIdAndMeetingIdForUpdate(noticeId, meetingId)
+            ?: throw ApiException(ErrorCode.NOT_FOUND, "공지사항을 찾을 수 없습니다.")
+
+        // 이미 고정된 공지면 그대로 200, 아니면 기존 고정을 해제한 뒤 고정
+        if (notice.pinnedAt == null) {
+            noticeRepository.findPinnedByMeetingIdForUpdate(meetingId).forEach { it.unpin() }
+            notice.pin()
+        }
+
+        return NoticePinResponse(noticeId = noticeId, isPinned = true)
+    }
+
+    // 공지 고정 해제(15-2): 고정되지 않은 공지도 200
+    @Transactional
+    fun unpinNotice(meetingId: Long, noticeId: Long, userId: Long): NoticePinResponse {
+        // 요청자 → 공지 순서로 잠근 뒤 확인: 모임 없음·종료 404 → 구성원 아님·ADMIN 아님 403
+        memberService.validateAdminForUpdate(meetingId, userId)
+        // 고정과 같은 공지 잠금으로 조회 (없거나 다른 모임 공지면 404)
+        val notice = noticeRepository.findByIdAndMeetingIdForUpdate(noticeId, meetingId)
+            ?: throw ApiException(ErrorCode.NOT_FOUND, "공지사항을 찾을 수 없습니다.")
+
+        notice.unpin()
+
+        return NoticePinResponse(noticeId = noticeId, isPinned = false)
+    }
+
     @Transactional(readOnly = true)
     fun getNoticeDetail(meetingId: Long, noticeId: Long, currentUserId: Long): NoticeDetailResponse {
         // 모임 없음·종료 404 → 구성원 아님 403
@@ -132,6 +170,7 @@ class NoticeService(
             content = notice.content,
             author = authorsOf(meetingId, listOf(notice.membersId)).getValue(notice.membersId),
             settlementId = settlementRepository.findFirstByNoticeId(noticeId)?.id,
+            isPinned = notice.pinnedAt != null,
             createdAt = notice.createdAt.withOffsetSameInstant(KST)
         )
     }
@@ -146,7 +185,8 @@ class NoticeService(
         // 모임 없음·종료 404 → 구성원 아님 403
         memberService.validateMember(meetingId, currentUserId)
 
-        val pageable = PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")))
+        // 고정 공지(모임당 최대 1개)를 첫 페이지 맨 위에, 나머지는 최신순 (정렬은 쿼리에서, 고정 공지도 페이지 크기에 포함)
+        val pageable = PageRequest.of(page, size)
         val noticePage = noticeRepository.findAllByMeetingId(meetingId, pageable)
 
         // 공지마다 집계 쿼리가 반복되지 않도록 페이지의 공지 읽음 수를 한 번에 조회
@@ -168,6 +208,7 @@ class NoticeService(
                 author = authors.getValue(notice.membersId),
                 readCount = readCounts[noticeId] ?: 0,
                 totalCount = totalCount,
+                isPinned = notice.pinnedAt != null,
                 createdAt = notice.createdAt.withOffsetSameInstant(KST)
             )
         }
