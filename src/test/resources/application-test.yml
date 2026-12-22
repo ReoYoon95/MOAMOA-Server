@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:moamoa;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE
+    url: jdbc:h2:mem:moamoa_${random.uuid};MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE
     username: sa
     password:
 
