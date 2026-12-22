@@ -20,9 +20,12 @@ import com.teamani.moamoa.user.repository.AppUserRepository
 import com.teamani.moamoa.vote.dto.MyVoteSubmitRequest
 import com.teamani.moamoa.vote.dto.VoteConfirmRequest
 import com.teamani.moamoa.vote.dto.VoteCreateRequest
-import com.teamani.moamoa.vote.entity.Vote
-import com.teamani.moamoa.vote.entity.VoteStatus
-import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.entity.VoteCandidate
+import com.teamani.moamoa.vote.entity.VoteSelection
+import com.teamani.moamoa.vote.entity.VoteSubmission
+import com.teamani.moamoa.vote.repository.VoteCandidateRepository
+import com.teamani.moamoa.vote.repository.VoteSelectionRepository
+import com.teamani.moamoa.vote.repository.VoteSubmissionRepository
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -51,19 +54,30 @@ class VoteServiceTests : BehaviorSpec({
     val meetingRepository: MeetingRepository = mock(MeetingRepository::class.java)
     val memberRepository: MemberRepository = mock(MemberRepository::class.java)
     val scheduleRepository: ScheduleRepository = mock(ScheduleRepository::class.java)
-    val voteRepository: VoteRepository = mock(VoteRepository::class.java)
+    val voteCandidateRepository: VoteCandidateRepository = mock(VoteCandidateRepository::class.java)
+    val voteSelectionRepository: VoteSelectionRepository = mock(VoteSelectionRepository::class.java)
+    val voteSubmissionRepository: VoteSubmissionRepository = mock(VoteSubmissionRepository::class.java)
     val appUserRepository: AppUserRepository = mock(AppUserRepository::class.java)
     val memberService = MemberService(
         meetingRepository,
         memberRepository,
-        voteRepository,
+        voteSelectionRepository,
+        voteSubmissionRepository,
         mock(AttendanceRepository::class.java),
         mock(NoticeReadRepository::class.java),
         appUserRepository,
         mock(ScheduleResponseRepository::class.java),
         mock(SettlementMemberRepository::class.java)
     )
-    val voteService = VoteService(memberService, memberRepository, scheduleRepository, voteRepository, appUserRepository)
+    val voteService = VoteService(
+        memberService,
+        memberRepository,
+        scheduleRepository,
+        voteCandidateRepository,
+        voteSelectionRepository,
+        voteSubmissionRepository,
+        appUserRepository
+    )
 
     val meetingId = 1L
     val scheduleId = 5L
@@ -83,16 +97,19 @@ class VoteServiceTests : BehaviorSpec({
     val firstTime = OffsetDateTime.parse("2026-11-01T19:00:00+09:00")
     val secondTime = OffsetDateTime.parse("2026-11-02T19:00:00+09:00")
     val thirdTime = OffsetDateTime.parse("2026-11-03T19:00:00+09:00")
+    val firstCandidateId = 1001L
+    val secondCandidateId = 1002L
+    val thirdCandidateId = 1003L
 
-    fun schedule(status: ScheduleStatus = ScheduleStatus.VOTING) = Schedule(
+    fun schedule(deadline: OffsetDateTime, status: ScheduleStatus = ScheduleStatus.VOTING) = Schedule(
         meetingId = meetingId,
         title = "11월 정기 모임",
         startsAt = firstTime,
+        voteDeadlineAt = deadline,
         status = status,
         id = scheduleId
     )
 
-    // DB에서 UTC로 읽힌 일시도 같은 후보로 처리되는지 확인하기 위해 UTC 표기로 생성
     fun appUser(id: Long, name: String, color: ProfileColor) = AppUser(
         name = name,
         email = "user$id@moamoa.test",
@@ -102,52 +119,68 @@ class VoteServiceTests : BehaviorSpec({
         id = id
     )
 
-    fun vote(
-        memberId: Long,
-        meetingTime: OffsetDateTime,
-        status: VoteStatus,
-        endedAt: OffsetDateTime,
-        createdAt: OffsetDateTime = OffsetDateTime.now()
-    ) = Vote(
-        memberId = memberId,
-        scheduleId = scheduleId,
-        meetingTime = meetingTime.withOffsetSameInstant(ZoneOffset.UTC),
-        status = status,
-        createdAt = createdAt,
-        endedAt = endedAt
+    // DB에서 UTC로 읽힌 후보 시간도 같은 후보로 처리되는지 확인하기 위해 UTC 표기로, 정렬되지 않은 순서로 생성
+    val candidates = listOf(
+        VoteCandidate(scheduleId = scheduleId, meetingTime = thirdTime.withOffsetSameInstant(ZoneOffset.UTC), id = thirdCandidateId),
+        VoteCandidate(scheduleId = scheduleId, meetingTime = firstTime.withOffsetSameInstant(ZoneOffset.UTC), id = firstCandidateId),
+        VoteCandidate(scheduleId = scheduleId, meetingTime = secondTime.withOffsetSameInstant(ZoneOffset.UTC), id = secondCandidateId),
     )
 
-    // 투표 생성 시 저장되는 관리자 PENDING 행 (후보 목록 기준)
-    fun adminRows(endedAt: OffsetDateTime) =
-        listOf(firstTime, secondTime, thirdTime).map { vote(100L, it, VoteStatus.PENDING, endedAt) }
+    fun selection(candidateId: Long, memberId: Long) = VoteSelection(candidateId = candidateId, memberId = memberId)
+
+    fun submission(memberId: Long, submittedAt: OffsetDateTime = OffsetDateTime.now()) =
+        VoteSubmission(scheduleId = scheduleId, memberId = memberId, submittedAt = submittedAt)
 
     // 조회 API는 일반 조회, 제출·확정은 잠금 조회로 일정을 읽으므로 둘 다 같은 일정 반환
-    fun stubVote(schedule: Schedule, votes: List<Vote>) {
+    fun stubVote(
+        schedule: Schedule,
+        selections: List<VoteSelection> = emptyList(),
+        submissions: List<VoteSubmission> = emptyList(),
+        voteCandidates: List<VoteCandidate> = candidates
+    ) {
         `when`(scheduleRepository.findByIdAndMeetingId(scheduleId, meetingId)).thenReturn(schedule)
         `when`(scheduleRepository.findByIdAndMeetingIdForUpdate(scheduleId, meetingId)).thenReturn(schedule)
-        `when`(voteRepository.findAllByScheduleId(scheduleId)).thenReturn(votes)
+        `when`(voteCandidateRepository.findAllByScheduleId(scheduleId)).thenReturn(voteCandidates)
+        `when`(voteSelectionRepository.findAllByScheduleId(scheduleId)).thenReturn(selections)
+        `when`(voteSubmissionRepository.findAllByScheduleId(scheduleId)).thenReturn(submissions)
     }
 
+    // 투표 생성 시 저장한 후보
     @Suppress("UNCHECKED_CAST")
-    fun voteCaptor() = ArgumentCaptor.forClass(List::class.java) as ArgumentCaptor<List<Vote>>
-
-    // 투표 생성 시 저장한 관리자 행
-    fun savedVotes(): List<Vote> {
-        val captor = voteCaptor()
-        verify(voteRepository).saveAll(captor.capture())
+    fun savedCandidates(): List<VoteCandidate> {
+        val captor = ArgumentCaptor.forClass(List::class.java) as ArgumentCaptor<List<VoteCandidate>>
+        verify(voteCandidateRepository).saveAll(captor.capture())
         return captor.value
     }
 
-    // 제출 시 unique 제약 위반을 바로 확인하도록 flush까지 실행해 저장한 행
-    fun submittedVotes(): List<Vote> {
-        val captor = voteCaptor()
-        verify(voteRepository).saveAllAndFlush(captor.capture())
+    // 제출 시 unique 제약 위반을 바로 확인하도록 flush까지 실행해 저장한 선택
+    @Suppress("UNCHECKED_CAST")
+    fun submittedSelections(): List<VoteSelection> {
+        val captor = ArgumentCaptor.forClass(List::class.java) as ArgumentCaptor<List<VoteSelection>>
+        verify(voteSelectionRepository).saveAllAndFlush(captor.capture())
+        return captor.value
+    }
+
+    // 첫 제출 시 새로 저장한 제출 기록
+    fun savedSubmission(): VoteSubmission {
+        val captor = ArgumentCaptor.forClass(VoteSubmission::class.java)
+        verify(voteSubmissionRepository).saveAndFlush(captor.capture())
         return captor.value
     }
 
     beforeTest {
-        reset(meetingRepository, memberRepository, scheduleRepository, voteRepository, appUserRepository)
+        reset(
+            meetingRepository,
+            memberRepository,
+            scheduleRepository,
+            voteCandidateRepository,
+            voteSelectionRepository,
+            voteSubmissionRepository,
+            appUserRepository
+        )
         `when`(meetingRepository.existsByIdAndEndedAtIsNull(meetingId)).thenReturn(true)
+        // 저장한 제출 기록을 그대로 반환 (반환값이 null이 아닌 메서드라 null이면 NPE)
+        `when`(voteSubmissionRepository.saveAndFlush(any(VoteSubmission::class.java))).thenAnswer { it.getArgument<VoteSubmission>(0) }
         listOf(admin, member, quietMember, lateMember).forEach {
             `when`(memberRepository.findByMeetingIdAndUserId(meetingId, it.userId)).thenReturn(it)
             `when`(memberRepository.findByMeetingIdAndUserIdForUpdate(meetingId, it.userId)).thenReturn(it)
@@ -164,13 +197,14 @@ class VoteServiceTests : BehaviorSpec({
         )
 
         When("ADMIN이 요청하면") {
-            Then("VOTING 일정에 가장 이른 후보 시간을 임시 저장하고, 관리자 PENDING 행을 후보 수만큼 저장한다") {
+            Then("VOTING 일정에 가장 이른 후보 시간과 투표 마감 일시를 저장하고, 후보를 일정에 딸린 행으로 저장한다") {
                 `when`(scheduleRepository.save(any(Schedule::class.java))).thenAnswer {
                     val saved = it.getArgument<Schedule>(0)
                     Schedule(
                         meetingId = saved.meetingId,
                         title = saved.title,
                         startsAt = saved.startsAt,
+                        voteDeadlineAt = saved.voteDeadlineAt,
                         status = saved.status,
                         id = scheduleId
                     )
@@ -182,12 +216,11 @@ class VoteServiceTests : BehaviorSpec({
                 verify(scheduleRepository).save(scheduleCaptor.capture())
                 scheduleCaptor.value.status shouldBe ScheduleStatus.VOTING
                 scheduleCaptor.value.startsAt.toInstant() shouldBe firstTime.toInstant()
+                scheduleCaptor.value.voteDeadlineAt shouldBe deadline
 
-                val votes = savedVotes()
-                votes shouldHaveSize 2
-                votes.map { it.memberId }.distinct() shouldContainExactly listOf(100L)
-                votes.map { it.status }.distinct() shouldContainExactly listOf(VoteStatus.PENDING)
-                votes.map { it.endedAt }.distinct() shouldContainExactly listOf(deadline)
+                val saved = savedCandidates()
+                saved.map { it.scheduleId }.distinct() shouldContainExactly listOf(scheduleId)
+                saved.map { it.meetingTime.toInstant() } shouldContainExactly listOf(firstTime.toInstant(), secondTime.toInstant())
 
                 response.scheduleId shouldBe scheduleId
                 response.title shouldBe "11월 정기 모임"
@@ -220,25 +253,23 @@ class VoteServiceTests : BehaviorSpec({
                     voteService.createVote(meetingId, adminUserId, duplicated)
                 }.errorCode shouldBe ErrorCode.VALIDATION_ERROR
                 verify(scheduleRepository, never()).save(any(Schedule::class.java))
-                verify(voteRepository, never()).saveAll(anyList<Vote>())
+                verify(voteCandidateRepository, never()).saveAll(anyList<VoteCandidate>())
             }
         }
     }
 
     Given("투표 현황을 조회할 때") {
         val openDeadline = OffsetDateTime.now().plusDays(1)
-        val responses = listOf(
-            vote(200L, firstTime, VoteStatus.AVAILABLE, openDeadline),
-            vote(200L, secondTime, VoteStatus.UNAVAILABLE, openDeadline),
-            vote(200L, thirdTime, VoteStatus.UNAVAILABLE, openDeadline),
-            vote(400L, firstTime, VoteStatus.AVAILABLE, openDeadline),
-            vote(400L, secondTime, VoteStatus.AVAILABLE, openDeadline),
-            vote(400L, thirdTime, VoteStatus.UNAVAILABLE, openDeadline),
+        val selections = listOf(
+            selection(firstCandidateId, 200L),
+            selection(firstCandidateId, 400L),
+            selection(secondCandidateId, 400L),
         )
+        val submissions = listOf(submission(200L), submission(400L))
 
         When("구성원이 요청하면") {
             Then("후보를 오름차순으로, 아무도 고르지 않은 후보도 0명으로 반환하고 내 선택을 표시한다") {
-                stubVote(schedule(), adminRows(openDeadline) + responses)
+                stubVote(schedule(openDeadline), selections, submissions)
                 `when`(memberRepository.countByMeetingId(meetingId)).thenReturn(4L)
 
                 val response = voteService.getVote(meetingId, memberUserId, scheduleId)
@@ -258,7 +289,7 @@ class VoteServiceTests : BehaviorSpec({
         }
         When("투표를 만든 관리자가 아직 제출하지 않았으면") {
             Then("myResponded가 false이고 선택한 후보가 없다") {
-                stubVote(schedule(), adminRows(openDeadline) + responses)
+                stubVote(schedule(openDeadline), selections, submissions)
 
                 val response = voteService.getVote(meetingId, adminUserId, scheduleId)
 
@@ -266,10 +297,21 @@ class VoteServiceTests : BehaviorSpec({
                 response.candidates.map { it.selectedByMe } shouldContainExactly listOf(false, false, false)
             }
         }
+        When("가능한 시간 없음으로 제출한 구성원이 요청하면") {
+            Then("고른 후보는 없지만 응답한 것으로 집계한다") {
+                stubVote(schedule(openDeadline), selections, submissions + submission(300L))
+
+                val response = voteService.getVote(meetingId, quietUserId, scheduleId)
+
+                response.myResponded shouldBe true
+                response.respondedCount shouldBe 3L
+                response.candidates.map { it.selectedByMe } shouldContainExactly listOf(false, false, false)
+                response.candidates.map { it.availableCount } shouldContainExactly listOf(2L, 1L, 0L)
+            }
+        }
         When("마감 일시가 지났으면") {
             Then("votingOpen이 false인 현황을 반환한다") {
-                val closedDeadline = OffsetDateTime.now().minusHours(1)
-                stubVote(schedule(), adminRows(closedDeadline))
+                stubVote(schedule(OffsetDateTime.now().minusHours(1)))
 
                 val response = voteService.getVote(meetingId, memberUserId, scheduleId)
 
@@ -279,7 +321,7 @@ class VoteServiceTests : BehaviorSpec({
         }
         When("확정된 일정이면") {
             Then("상태 CONFIRMED와 votingOpen false로 현황을 반환한다") {
-                stubVote(schedule(ScheduleStatus.CONFIRMED), adminRows(openDeadline) + responses)
+                stubVote(schedule(openDeadline, ScheduleStatus.CONFIRMED), selections, submissions)
 
                 val response = voteService.getVote(meetingId, memberUserId, scheduleId)
 
@@ -290,7 +332,7 @@ class VoteServiceTests : BehaviorSpec({
         }
         When("투표가 없는 일정(직접 등록한 일정)이면") {
             Then("404 NOT_FOUND 예외가 발생한다") {
-                stubVote(schedule(ScheduleStatus.SCHEDULED), emptyList())
+                stubVote(schedule(openDeadline, ScheduleStatus.SCHEDULED), voteCandidates = emptyList())
 
                 shouldThrow<ApiException> {
                     voteService.getVote(meetingId, memberUserId, scheduleId)
@@ -319,9 +361,9 @@ class VoteServiceTests : BehaviorSpec({
         val openDeadline = OffsetDateTime.now().plusDays(1)
         val closedDeadline = OffsetDateTime.now().minusHours(1)
 
-        When("후보 시간을 Z 표기와 섞어 선택하면") {
-            Then("기존 응답을 먼저 삭제하고 모든 후보를 AVAILABLE/UNAVAILABLE로 다시 저장한다") {
-                stubVote(schedule(), adminRows(openDeadline))
+        When("후보 시간을 Z 표기와 섞어 처음 제출하면") {
+            Then("기존 선택을 먼저 삭제하고 고른 후보만 저장한 뒤 제출 기록을 새로 저장한다") {
+                stubVote(schedule(openDeadline))
                 val request = MyVoteSubmitRequest(listOf(secondTime.withOffsetSameInstant(ZoneOffset.UTC), firstTime))
 
                 val response = voteService.submitMyVote(meetingId, memberUserId, scheduleId, request)
@@ -330,67 +372,84 @@ class VoteServiceTests : BehaviorSpec({
                 val lockOrder = inOrder(memberRepository, scheduleRepository)
                 lockOrder.verify(memberRepository).findByMeetingIdAndUserIdForUpdate(meetingId, memberUserId)
                 lockOrder.verify(scheduleRepository).findByIdAndMeetingIdForUpdate(scheduleId, meetingId)
-                val order = inOrder(voteRepository)
-                order.verify(voteRepository).deleteAllByScheduleIdAndMemberId(scheduleId, 200L)
-                order.verify(voteRepository).saveAllAndFlush(anyList<Vote>())
+                // 일괄 삭제가 영속성 컨텍스트를 비우므로 제출 기록은 삭제 뒤에 조회
+                val order = inOrder(voteSelectionRepository, voteSubmissionRepository)
+                order.verify(voteSelectionRepository).deleteAllByScheduleIdAndMemberId(scheduleId, 200L)
+                order.verify(voteSelectionRepository).saveAllAndFlush(anyList<VoteSelection>())
+                order.verify(voteSubmissionRepository).findByScheduleIdAndMemberId(scheduleId, 200L)
 
-                val votes = submittedVotes()
-                votes.map { it.meetingTime.toInstant() } shouldContainExactly
-                    listOf(firstTime, secondTime, thirdTime).map { it.toInstant() }
-                votes.map { it.status } shouldContainExactly
-                    listOf(VoteStatus.AVAILABLE, VoteStatus.AVAILABLE, VoteStatus.UNAVAILABLE)
-                votes.map { it.memberId }.distinct() shouldContainExactly listOf(200L)
-                votes.map { it.endedAt }.distinct() shouldContainExactly listOf(openDeadline)
-                votes.map { it.createdAt }.distinct() shouldHaveSize 1
+                val selections = submittedSelections()
+                selections.map { it.candidateId } shouldContainExactly listOf(firstCandidateId, secondCandidateId)
+                selections.map { it.memberId }.distinct() shouldContainExactly listOf(200L)
+
+                val saved = savedSubmission()
+                saved.scheduleId shouldBe scheduleId
+                saved.memberId shouldBe 200L
 
                 response.scheduleId shouldBe scheduleId
                 response.meetingTimes shouldContainExactly listOf(firstTime, secondTime)
-                response.submittedAt shouldBe votes.first().createdAt.withOffsetSameInstant(kst)
+                response.submittedAt shouldBe saved.submittedAt.withOffsetSameInstant(kst)
+            }
+        }
+        When("이미 제출한 구성원이 다시 제출하면") {
+            Then("제출 기록을 새로 만들지 않고 마지막 제출 일시만 갱신한다") {
+                stubVote(schedule(openDeadline))
+                val previous = submission(200L, OffsetDateTime.now().minusDays(1))
+                `when`(voteSubmissionRepository.findByScheduleIdAndMemberId(scheduleId, 200L)).thenReturn(previous)
+
+                val response = voteService.submitMyVote(meetingId, memberUserId, scheduleId, MyVoteSubmitRequest(listOf(thirdTime)))
+
+                verify(voteSubmissionRepository, never()).saveAndFlush(any(VoteSubmission::class.java))
+                previous.submittedAt.toInstant() shouldBe response.submittedAt.toInstant()
+                submittedSelections().map { it.candidateId } shouldContainExactly listOf(thirdCandidateId)
             }
         }
         When("빈 배열을 제출하면") {
-            Then("가능한 시간 없음으로 모든 후보를 UNAVAILABLE로 저장한다") {
-                stubVote(schedule(), adminRows(openDeadline))
+            Then("가능한 시간 없음으로 선택 없이 제출 기록만 저장한다") {
+                stubVote(schedule(openDeadline))
 
                 val response = voteService.submitMyVote(meetingId, memberUserId, scheduleId, MyVoteSubmitRequest(emptyList()))
 
-                submittedVotes().map { it.status }.distinct() shouldContainExactly listOf(VoteStatus.UNAVAILABLE)
+                submittedSelections().shouldBeEmpty()
+                savedSubmission().memberId shouldBe 200L
                 response.meetingTimes.shouldBeEmpty()
             }
         }
         When("투표 생성 후 가입한 구성원이 제출하면") {
-            Then("해당 구성원의 응답으로 저장한다") {
-                stubVote(schedule(), adminRows(openDeadline))
+            Then("해당 구성원의 선택과 제출 기록으로 저장한다") {
+                stubVote(schedule(openDeadline))
 
                 voteService.submitMyVote(meetingId, lateUserId, scheduleId, MyVoteSubmitRequest(listOf(thirdTime)))
 
-                submittedVotes().map { it.memberId }.distinct() shouldContainExactly listOf(400L)
+                submittedSelections().map { it.memberId }.distinct() shouldContainExactly listOf(400L)
+                savedSubmission().memberId shouldBe 400L
             }
         }
         When("마감 일시가 지났으면") {
-            Then("422 UNPROCESSABLE_ENTITY 예외가 발생하고 기존 응답을 유지한다") {
-                stubVote(schedule(), adminRows(closedDeadline))
+            Then("422 UNPROCESSABLE_ENTITY 예외가 발생하고 기존 선택을 유지한다") {
+                stubVote(schedule(closedDeadline))
 
                 shouldThrow<ApiException> {
                     voteService.submitMyVote(meetingId, memberUserId, scheduleId, MyVoteSubmitRequest(listOf(firstTime)))
                 }.errorCode shouldBe ErrorCode.UNPROCESSABLE_ENTITY
-                verify(voteRepository, never()).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
-                verify(voteRepository, never()).saveAllAndFlush(anyList<Vote>())
+                verify(voteSelectionRepository, never()).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
+                verify(voteSelectionRepository, never()).saveAllAndFlush(anyList<VoteSelection>())
+                verify(voteSubmissionRepository, never()).saveAndFlush(any(VoteSubmission::class.java))
             }
         }
         When("확정된 일정이면") {
             Then("422 UNPROCESSABLE_ENTITY 예외가 발생한다") {
-                stubVote(schedule(ScheduleStatus.CONFIRMED), adminRows(openDeadline))
+                stubVote(schedule(openDeadline, ScheduleStatus.CONFIRMED))
 
                 shouldThrow<ApiException> {
                     voteService.submitMyVote(meetingId, memberUserId, scheduleId, MyVoteSubmitRequest(listOf(firstTime)))
                 }.errorCode shouldBe ErrorCode.UNPROCESSABLE_ENTITY
-                verify(voteRepository, never()).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
+                verify(voteSelectionRepository, never()).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
             }
         }
         When("취소된 일정이면") {
             Then("422 UNPROCESSABLE_ENTITY 예외가 발생한다") {
-                stubVote(schedule(ScheduleStatus.CANCELED), adminRows(openDeadline))
+                stubVote(schedule(openDeadline, ScheduleStatus.CANCELED))
 
                 shouldThrow<ApiException> {
                     voteService.submitMyVote(meetingId, memberUserId, scheduleId, MyVoteSubmitRequest(listOf(firstTime)))
@@ -399,7 +458,7 @@ class VoteServiceTests : BehaviorSpec({
         }
         When("마감된 투표에 후보가 아닌 시간을 보내면") {
             Then("상태 검사가 먼저라 422 UNPROCESSABLE_ENTITY 예외가 발생한다") {
-                stubVote(schedule(), adminRows(closedDeadline))
+                stubVote(schedule(closedDeadline))
                 val request = MyVoteSubmitRequest(listOf(firstTime.plusHours(1)))
 
                 shouldThrow<ApiException> {
@@ -408,20 +467,20 @@ class VoteServiceTests : BehaviorSpec({
             }
         }
         When("후보가 아닌 시간을 포함하면") {
-            Then("400 VALIDATION_ERROR 예외가 발생하고 기존 응답을 유지한다") {
-                stubVote(schedule(), adminRows(openDeadline))
+            Then("400 VALIDATION_ERROR 예외가 발생하고 기존 선택을 유지한다") {
+                stubVote(schedule(openDeadline))
                 val request = MyVoteSubmitRequest(listOf(firstTime, firstTime.plusHours(1)))
 
                 shouldThrow<ApiException> {
                     voteService.submitMyVote(meetingId, memberUserId, scheduleId, request)
                 }.errorCode shouldBe ErrorCode.VALIDATION_ERROR
-                verify(voteRepository, never()).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
-                verify(voteRepository, never()).saveAllAndFlush(anyList<Vote>())
+                verify(voteSelectionRepository, never()).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
+                verify(voteSelectionRepository, never()).saveAllAndFlush(anyList<VoteSelection>())
             }
         }
         When("표기만 다르고 같은 순간인 시간을 중복으로 보내면") {
             Then("400 VALIDATION_ERROR 예외가 발생한다") {
-                stubVote(schedule(), adminRows(openDeadline))
+                stubVote(schedule(openDeadline))
                 val request = MyVoteSubmitRequest(listOf(firstTime, firstTime.withOffsetSameInstant(ZoneOffset.UTC)))
 
                 shouldThrow<ApiException> {
@@ -429,22 +488,33 @@ class VoteServiceTests : BehaviorSpec({
                 }.errorCode shouldBe ErrorCode.VALIDATION_ERROR
             }
         }
-        When("같은 구성원의 동시 제출로 응답 unique 제약을 위반하면") {
+        When("같은 구성원의 동시 제출로 선택 unique 제약을 위반하면") {
             Then("409 CONFLICT 예외로 변환한다") {
-                stubVote(schedule(), adminRows(openDeadline))
-                `when`(voteRepository.saveAllAndFlush(anyList<Vote>()))
-                    .thenThrow(integrityViolation(Vote.UK_SCHEDULE_ID_MEMBER_ID_MEETING_TIME))
+                stubVote(schedule(openDeadline))
+                `when`(voteSelectionRepository.saveAllAndFlush(anyList<VoteSelection>()))
+                    .thenThrow(integrityViolation(VoteSelection.UK_CANDIDATE_ID_MEMBER_ID))
 
                 shouldThrow<ApiException> {
                     voteService.submitMyVote(meetingId, memberUserId, scheduleId, MyVoteSubmitRequest(listOf(firstTime)))
                 }.errorCode shouldBe ErrorCode.CONFLICT
             }
         }
-        When("응답 unique 제약이 아닌 무결성 제약에 걸리면") {
+        When("같은 구성원의 동시 제출로 제출 기록 unique 제약을 위반하면") {
+            Then("409 CONFLICT 예외로 변환한다") {
+                stubVote(schedule(openDeadline))
+                `when`(voteSubmissionRepository.saveAndFlush(any(VoteSubmission::class.java)))
+                    .thenThrow(integrityViolation(VoteSubmission.UK_SCHEDULE_ID_MEMBER_ID))
+
+                shouldThrow<ApiException> {
+                    voteService.submitMyVote(meetingId, memberUserId, scheduleId, MyVoteSubmitRequest(listOf(firstTime)))
+                }.errorCode shouldBe ErrorCode.CONFLICT
+            }
+        }
+        When("투표 unique 제약이 아닌 무결성 제약에 걸리면") {
             Then("409로 변환하지 않고 예외를 그대로 전달한다") {
-                stubVote(schedule(), adminRows(openDeadline))
-                `when`(voteRepository.saveAllAndFlush(anyList<Vote>()))
-                    .thenThrow(integrityViolation("fk_vote_member_id"))
+                stubVote(schedule(openDeadline))
+                `when`(voteSelectionRepository.saveAllAndFlush(anyList<VoteSelection>()))
+                    .thenThrow(integrityViolation("fk_vote_selection_member_id"))
 
                 shouldThrow<DataIntegrityViolationException> {
                     voteService.submitMyVote(meetingId, memberUserId, scheduleId, MyVoteSubmitRequest(listOf(firstTime)))
@@ -453,7 +523,7 @@ class VoteServiceTests : BehaviorSpec({
         }
         When("투표가 없는 일정이면") {
             Then("404 NOT_FOUND 예외가 발생한다") {
-                stubVote(schedule(ScheduleStatus.SCHEDULED), emptyList())
+                stubVote(schedule(openDeadline, ScheduleStatus.SCHEDULED), voteCandidates = emptyList())
 
                 shouldThrow<ApiException> {
                     voteService.submitMyVote(meetingId, memberUserId, scheduleId, MyVoteSubmitRequest(listOf(firstTime)))
@@ -477,12 +547,8 @@ class VoteServiceTests : BehaviorSpec({
         When("ADMIN이 요청하면") {
             Then("조회 시점의 구성원 전체 응답 여부와 마지막 제출 시각을 반환하고, 관리자는 제출 전까지 미응답이다") {
                 stubVote(
-                    schedule(),
-                    adminRows(openDeadline) + listOf(firstTime, secondTime, thirdTime).map {
-                        vote(200L, it, VoteStatus.UNAVAILABLE, openDeadline, memberSubmittedAt)
-                    } + listOf(firstTime, secondTime, thirdTime).map {
-                        vote(400L, it, VoteStatus.AVAILABLE, openDeadline, lateSubmittedAt)
-                    }
+                    schedule(openDeadline),
+                    submissions = listOf(submission(200L, memberSubmittedAt), submission(400L, lateSubmittedAt))
                 )
                 `when`(memberRepository.findAllByMeetingIdOrderByIdAsc(meetingId))
                     .thenReturn(listOf(admin, member, quietMember, lateMember))
@@ -519,7 +585,7 @@ class VoteServiceTests : BehaviorSpec({
         }
         When("투표가 없는 일정이면") {
             Then("404 NOT_FOUND 예외가 발생한다") {
-                stubVote(schedule(ScheduleStatus.SCHEDULED), emptyList())
+                stubVote(schedule(openDeadline, ScheduleStatus.SCHEDULED), voteCandidates = emptyList())
 
                 shouldThrow<ApiException> {
                     voteService.getVoteParticipation(meetingId, adminUserId, scheduleId)
@@ -532,9 +598,9 @@ class VoteServiceTests : BehaviorSpec({
         val openDeadline = OffsetDateTime.now().plusDays(1)
 
         When("마감 전에 ADMIN이 후보 시간을 Z 표기로 확정하면") {
-            Then("일정 시작 일시와 상태를 CONFIRMED로 바꾸고 투표 응답은 유지한다") {
-                val votingSchedule = schedule()
-                stubVote(votingSchedule, adminRows(openDeadline))
+            Then("일정 시작 일시와 상태를 CONFIRMED로 바꾸고 투표 기록은 유지한다") {
+                val votingSchedule = schedule(openDeadline)
+                stubVote(votingSchedule)
                 val request = VoteConfirmRequest(meetingTime = secondTime.withOffsetSameInstant(ZoneOffset.UTC))
 
                 val response = voteService.confirmVote(meetingId, adminUserId, scheduleId, request)
@@ -546,13 +612,14 @@ class VoteServiceTests : BehaviorSpec({
                 response.title shouldBe "11월 정기 모임"
                 response.startAt shouldBe secondTime
                 response.status shouldBe ScheduleStatus.CONFIRMED
-                verify(voteRepository, never()).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
+                verify(voteSelectionRepository, never()).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
+                verify(voteCandidateRepository, never()).deleteAllByScheduleId(anyLong())
             }
         }
         When("이미 확정된 일정이면") {
             Then("422 UNPROCESSABLE_ENTITY 예외가 발생하고 확정 시간을 바꾸지 않는다") {
-                val confirmedSchedule = schedule(ScheduleStatus.CONFIRMED)
-                stubVote(confirmedSchedule, adminRows(openDeadline))
+                val confirmedSchedule = schedule(openDeadline, ScheduleStatus.CONFIRMED)
+                stubVote(confirmedSchedule)
 
                 shouldThrow<ApiException> {
                     voteService.confirmVote(meetingId, adminUserId, scheduleId, VoteConfirmRequest(thirdTime))
@@ -562,7 +629,7 @@ class VoteServiceTests : BehaviorSpec({
         }
         When("취소된 일정이면") {
             Then("422 UNPROCESSABLE_ENTITY 예외가 발생한다") {
-                stubVote(schedule(ScheduleStatus.CANCELED), adminRows(openDeadline))
+                stubVote(schedule(openDeadline, ScheduleStatus.CANCELED))
 
                 shouldThrow<ApiException> {
                     voteService.confirmVote(meetingId, adminUserId, scheduleId, VoteConfirmRequest(secondTime))
@@ -571,8 +638,8 @@ class VoteServiceTests : BehaviorSpec({
         }
         When("후보가 아닌 시간이면") {
             Then("400 VALIDATION_ERROR 예외가 발생하고 일정은 VOTING으로 유지된다") {
-                val votingSchedule = schedule()
-                stubVote(votingSchedule, adminRows(openDeadline))
+                val votingSchedule = schedule(openDeadline)
+                stubVote(votingSchedule)
 
                 shouldThrow<ApiException> {
                     voteService.confirmVote(meetingId, adminUserId, scheduleId, VoteConfirmRequest(secondTime.plusMinutes(30)))
@@ -589,7 +656,7 @@ class VoteServiceTests : BehaviorSpec({
         }
         When("투표가 없는 일정이면") {
             Then("404 NOT_FOUND 예외가 발생한다") {
-                stubVote(schedule(ScheduleStatus.SCHEDULED), emptyList())
+                stubVote(schedule(openDeadline, ScheduleStatus.SCHEDULED), voteCandidates = emptyList())
 
                 shouldThrow<ApiException> {
                     voteService.confirmVote(meetingId, adminUserId, scheduleId, VoteConfirmRequest(secondTime))

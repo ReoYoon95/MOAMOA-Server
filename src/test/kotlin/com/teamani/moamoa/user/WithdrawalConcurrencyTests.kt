@@ -25,7 +25,7 @@ import com.teamani.moamoa.user.dto.WithdrawalRequest
 import com.teamani.moamoa.user.repository.PasswordResetTokenRepository
 import com.teamani.moamoa.user.service.AuthService
 import com.teamani.moamoa.user.service.UserService
-import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.repository.VoteSelectionRepository
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -74,13 +74,13 @@ class WithdrawalConcurrencyTests : BehaviorSpec() {
 
     // 요청을 원하는 시점에 멈춰 경합 순서를 재현하기 위해 spy 사용
     @MockitoSpyBean lateinit var settlementMemberRepository: SettlementMemberRepository
-    @MockitoSpyBean lateinit var voteRepository: VoteRepository
+    @MockitoSpyBean lateinit var voteSelectionRepository: VoteSelectionRepository
     @MockitoSpyBean lateinit var passwordResetTokenRepository: PasswordResetTokenRepository
     @MockitoSpyBean lateinit var memberRepository: MemberRepository
 
     init {
         afterTest {
-            reset(settlementMemberRepository, voteRepository, passwordResetTokenRepository, memberRepository)
+            reset(settlementMemberRepository, voteSelectionRepository, passwordResetTokenRepository, memberRepository)
         }
 
         Given("관리자와 구성원이 있는 모임에서") {
@@ -115,7 +115,7 @@ class WithdrawalConcurrencyTests : BehaviorSpec() {
                     val saved = savedMeeting()
                     // 나가기가 구성원을 잠그고 기록을 지우기 직전에 멈춤
                     val pause = Pause()
-                    doAnswer(beforeReal(voteRepository, pause::hold)).`when`(voteRepository).deleteAllByMemberId(anyLong())
+                    doAnswer(beforeReal(voteSelectionRepository, pause::hold)).`when`(voteSelectionRepository).deleteAllByMemberId(anyLong())
                     val executor = Executors.newFixedThreadPool(2)
 
                     try {

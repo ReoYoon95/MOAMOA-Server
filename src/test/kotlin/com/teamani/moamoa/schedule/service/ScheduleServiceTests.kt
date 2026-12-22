@@ -11,7 +11,9 @@ import com.teamani.moamoa.schedule.entity.ScheduleStatus
 import com.teamani.moamoa.schedule.repository.ScheduleRepository
 import com.teamani.moamoa.schedule.repository.ScheduleResponseRepository
 import com.teamani.moamoa.settlement.repository.SettlementRepository
-import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.repository.VoteCandidateRepository
+import com.teamani.moamoa.vote.repository.VoteSelectionRepository
+import com.teamani.moamoa.vote.repository.VoteSubmissionRepository
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -34,14 +36,34 @@ class ScheduleServiceTests : BehaviorSpec({
 
     val scheduleRepository: ScheduleRepository = mock(ScheduleRepository::class.java)
     val attendanceRepository: AttendanceRepository = mock(AttendanceRepository::class.java)
-    val voteRepository: VoteRepository = mock(VoteRepository::class.java)
+    val voteCandidateRepository: VoteCandidateRepository = mock(VoteCandidateRepository::class.java)
+    val voteSelectionRepository: VoteSelectionRepository = mock(VoteSelectionRepository::class.java)
+    val voteSubmissionRepository: VoteSubmissionRepository = mock(VoteSubmissionRepository::class.java)
     val settlementRepository: SettlementRepository = mock(SettlementRepository::class.java)
     val memberService: MemberService = mock(MemberService::class.java)
     val scheduleResponseRepository: ScheduleResponseRepository = mock(ScheduleResponseRepository::class.java)
-    val scheduleService =
-        ScheduleService(scheduleRepository, attendanceRepository, voteRepository, settlementRepository, memberService, scheduleResponseRepository)
+    val scheduleService = ScheduleService(
+        scheduleRepository,
+        attendanceRepository,
+        voteCandidateRepository,
+        voteSelectionRepository,
+        voteSubmissionRepository,
+        settlementRepository,
+        memberService,
+        scheduleResponseRepository
+    )
 
-    afterEach { clearInvocations(scheduleRepository, attendanceRepository, voteRepository, settlementRepository, memberService) }
+    afterEach {
+        clearInvocations(
+            scheduleRepository,
+            attendanceRepository,
+            voteCandidateRepository,
+            voteSelectionRepository,
+            voteSubmissionRepository,
+            settlementRepository,
+            memberService
+        )
+    }
 
     Given("모임 일정 생성 요청 데이터가 주어졌을 때") {
         val meetingId = 1L
@@ -385,9 +407,19 @@ class ScheduleServiceTests : BehaviorSpec({
 
             Then("출석·투표 삭제와 정산 연결 해제 후 일정이 삭제되고 삭제된 일정 ID가 반환된다") {
                 response.scheduleId shouldBe 20L
-                val order = inOrder(attendanceRepository, voteRepository, settlementRepository, scheduleRepository)
+                val order = inOrder(
+                    attendanceRepository,
+                    voteSelectionRepository,
+                    voteSubmissionRepository,
+                    voteCandidateRepository,
+                    settlementRepository,
+                    scheduleRepository
+                )
                 order.verify(attendanceRepository).deleteAllByScheduleId(scheduleId)
-                order.verify(voteRepository).deleteAllByScheduleId(scheduleId)
+                // 선택 기록은 후보로 일정을 찾으므로 후보보다 먼저 삭제
+                order.verify(voteSelectionRepository).deleteAllByScheduleId(scheduleId)
+                order.verify(voteSubmissionRepository).deleteAllByScheduleId(scheduleId)
+                order.verify(voteCandidateRepository).deleteAllByScheduleId(scheduleId)
                 order.verify(settlementRepository).clearScheduleId(scheduleId)
                 order.verify(scheduleRepository).delete(schedule)
             }
@@ -404,7 +436,9 @@ class ScheduleServiceTests : BehaviorSpec({
                 exception.errorCode shouldBe ErrorCode.NOT_FOUND
                 verify(scheduleRepository, never()).delete(any(Schedule::class.java))
                 verify(attendanceRepository, never()).deleteAllByScheduleId(anyLong())
-                verify(voteRepository, never()).deleteAllByScheduleId(anyLong())
+                verify(voteSelectionRepository, never()).deleteAllByScheduleId(anyLong())
+                verify(voteSubmissionRepository, never()).deleteAllByScheduleId(anyLong())
+                verify(voteCandidateRepository, never()).deleteAllByScheduleId(anyLong())
                 verify(settlementRepository, never()).clearScheduleId(anyLong())
             }
         }
@@ -433,7 +467,14 @@ class ScheduleServiceTests : BehaviorSpec({
                 Then("FORBIDDEN 예외가 발생하고 일정을 조회·저장·삭제하지 않는다") {
                     exception.errorCode shouldBe ErrorCode.FORBIDDEN
                     verify(memberService).validateAdmin(meetingId, memberUserId)
-                    verifyNoInteractions(scheduleRepository, attendanceRepository, voteRepository, settlementRepository)
+                    verifyNoInteractions(
+                        scheduleRepository,
+                        attendanceRepository,
+                        voteCandidateRepository,
+                        voteSelectionRepository,
+                        voteSubmissionRepository,
+                        settlementRepository
+                    )
                 }
             }
         }

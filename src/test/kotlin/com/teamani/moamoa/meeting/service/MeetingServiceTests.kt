@@ -18,7 +18,8 @@ import com.teamani.moamoa.schedule.repository.ScheduleResponseRepository
 import com.teamani.moamoa.settlement.repository.SettlementMemberRepository
 import com.teamani.moamoa.user.entity.AppUser
 import com.teamani.moamoa.user.repository.AppUserRepository
-import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.repository.VoteSelectionRepository
+import com.teamani.moamoa.vote.repository.VoteSubmissionRepository
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -51,7 +52,8 @@ class MeetingServiceTests : BehaviorSpec({
     val memberService = MemberService(
         meetingRepository,
         memberRepository,
-        mock(VoteRepository::class.java),
+        mock(VoteSelectionRepository::class.java),
+        mock(VoteSubmissionRepository::class.java),
         mock(AttendanceRepository::class.java),
         mock(NoticeReadRepository::class.java),
         mock(AppUserRepository::class.java),

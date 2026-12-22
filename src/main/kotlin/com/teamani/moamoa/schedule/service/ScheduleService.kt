@@ -15,7 +15,9 @@ import com.teamani.moamoa.schedule.entity.Schedule
 import com.teamani.moamoa.schedule.repository.ScheduleRepository
 import com.teamani.moamoa.schedule.repository.ScheduleResponseRepository
 import com.teamani.moamoa.settlement.repository.SettlementRepository
-import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.repository.VoteCandidateRepository
+import com.teamani.moamoa.vote.repository.VoteSelectionRepository
+import com.teamani.moamoa.vote.repository.VoteSubmissionRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDate
@@ -26,7 +28,9 @@ import java.time.ZoneOffset
 class ScheduleService(
     private val scheduleRepository: ScheduleRepository,
     private val attendanceRepository: AttendanceRepository,
-    private val voteRepository: VoteRepository,
+    private val voteCandidateRepository: VoteCandidateRepository,
+    private val voteSelectionRepository: VoteSelectionRepository,
+    private val voteSubmissionRepository: VoteSubmissionRepository,
     private val settlementRepository: SettlementRepository,
     private val memberService: MemberService,
     private val scheduleResponseRepository: ScheduleResponseRepository
@@ -168,7 +172,10 @@ class ScheduleService(
 
         // 같은 트랜잭션에서 연결 기록을 먼저 정리 (출석·투표는 삭제, 정산은 납부 기록이라 연결만 해제)
         attendanceRepository.deleteAllByScheduleId(scheduleId)
-        voteRepository.deleteAllByScheduleId(scheduleId)
+        // 투표 선택 기록은 후보로 일정을 찾으므로 후보보다 먼저 삭제
+        voteSelectionRepository.deleteAllByScheduleId(scheduleId)
+        voteSubmissionRepository.deleteAllByScheduleId(scheduleId)
+        voteCandidateRepository.deleteAllByScheduleId(scheduleId)
         scheduleResponseRepository.deleteAllByScheduleId(scheduleId)
         settlementRepository.clearScheduleId(scheduleId)
         scheduleRepository.delete(schedule)

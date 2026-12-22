@@ -13,21 +13,22 @@ import com.teamani.moamoa.member.entity.Member
 import com.teamani.moamoa.member.entity.MemberRole
 import com.teamani.moamoa.member.repository.MemberRepository
 import com.teamani.moamoa.notice.repository.NoticeReadRepository
-import com.teamani.moamoa.schedule.entity.ScheduleStatus
 import com.teamani.moamoa.schedule.repository.ScheduleResponseRepository
 import com.teamani.moamoa.settlement.repository.SettlementMemberRepository
 import com.teamani.moamoa.user.entity.ProfileColor
 import com.teamani.moamoa.user.repository.AppUserRepository
-import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.repository.VoteSelectionRepository
+import com.teamani.moamoa.vote.repository.VoteSubmissionRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-// 탈퇴 시 투표 응답·출석·공지 읽음 기록 삭제는 VoteService·AttendanceService·NoticeService가 MemberService를 사용하므로 순환 방지를 위해 각 Repository 직접 사용
+// 탈퇴 시 투표 선택·제출, 출석, 공지 읽음 기록 삭제는 VoteService·AttendanceService·NoticeService가 MemberService를 사용하므로 순환 방지를 위해 각 Repository 직접 사용
 @Service
 class MemberService(
     private val meetingRepository: MeetingRepository,
     private val memberRepository: MemberRepository,
-    private val voteRepository: VoteRepository,
+    private val voteSelectionRepository: VoteSelectionRepository,
+    private val voteSubmissionRepository: VoteSubmissionRepository,
     private val attendanceRepository: AttendanceRepository,
     private val noticeReadRepository: NoticeReadRepository,
     private val appUserRepository: AppUserRepository,
@@ -122,12 +123,6 @@ class MemberService(
         val target = locked[memberId] ?: throw ApiException(ErrorCode.NOT_FOUND, "구성원을 찾을 수 없습니다.")
 
         val role = MemberRole.valueOf(requireNotNull(request.role) { "역할은 필수입니다." })
-        // 임시 규칙: 투표 중인 일정에 투표 기록이 있는 부관리자를 해임하면 이후 나갈 때 후보가 지워지므로 투표 확정·일정 취소 전까지 해임 불가
-        if (target.role == MemberRole.ADMIN && role == MemberRole.MEMBER &&
-            voteRepository.existsByMemberIdAndScheduleStatus(memberId, ScheduleStatus.VOTING)
-        ) {
-            throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "투표 중인 일정에 투표 기록이 있어 투표가 확정되거나 일정이 취소된 뒤 해임할 수 있습니다.")
-        }
         if (target.role != role) {
             if (role == MemberRole.OWNER) {
                 requester.changeRole(MemberRole.ADMIN)
@@ -147,7 +142,6 @@ class MemberService(
         if (member.role == MemberRole.OWNER) {
             throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "메인 관리자는 메인 관리자를 넘긴 뒤 모임을 나갈 수 있습니다.")
         }
-        validateNoVotingRecord(member)
         // 정산 생성·정기 회비 청구도 같은 구성원 잠금으로 대상을 확인하므로, 잠근 뒤 확인하면 먼저 생긴 미납까지 보고 판단
         if (settlementMemberRepository.existsUnpaidByMemberId(checkNotNull(member.id) { "구성원 식별자가 없습니다." })) {
             throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, UNPAID_SETTLEMENT_MESSAGE)
@@ -175,7 +169,6 @@ class MemberService(
             if (member.role == MemberRole.OWNER) {
                 throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "메인 관리자로 있는 모임이 있어 탈퇴할 수 없습니다.")
             }
-            validateNoVotingRecord(member)
             if (settlementMemberRepository.existsUnpaidByMemberId(memberId)) {
                 throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, UNPAID_SETTLEMENT_MESSAGE)
             }
@@ -184,19 +177,11 @@ class MemberService(
         members.forEach { removeMember(it) }
     }
 
-    // 임시 규칙: 투표 후보가 투표를 만든 관리자의 투표 행으로 저장되어 나가면 후보가 함께 지워지므로,
-    // 투표 중인 일정에 투표 기록이 있는 부관리자는 투표 확정·일정 취소 전까지 나가거나 탈퇴할 수 없음 (후보 테이블 분리 시 삭제)
-    private fun validateNoVotingRecord(member: Member) {
-        val memberId = checkNotNull(member.id) { "구성원 식별자가 없습니다." }
-        if (member.role == MemberRole.ADMIN && voteRepository.existsByMemberIdAndScheduleStatus(memberId, ScheduleStatus.VOTING)) {
-            throw ApiException(ErrorCode.UNPROCESSABLE_ENTITY, "투표 중인 일정에 투표 기록이 있어 투표가 확정되거나 일정이 취소된 뒤 나갈 수 있습니다.")
-        }
-    }
-
-    // 구성원 삭제 전 같은 트랜잭션에서 투표 응답, 출석 기록, 공지 읽음 기록, 일정 참석 응답 먼저 삭제 (정산·납부 기록은 유지)
+    // 구성원 삭제 전 같은 트랜잭션에서 투표 선택·제출 기록, 출석 기록, 공지 읽음 기록, 일정 참석 응답 먼저 삭제 (정산·납부 기록은 유지)
     private fun removeMember(member: Member) {
         val memberId = checkNotNull(member.id) { "구성원 식별자가 없습니다." }
-        voteRepository.deleteAllByMemberId(memberId)
+        voteSelectionRepository.deleteAllByMemberId(memberId)
+        voteSubmissionRepository.deleteAllByMemberId(memberId)
         attendanceRepository.deleteAllByMemberId(memberId)
         noticeReadRepository.deleteAllByMemberId(memberId)
         scheduleResponseRepository.deleteAllByMemberId(memberId)

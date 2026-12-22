@@ -14,9 +14,12 @@ import com.teamani.moamoa.schedule.repository.ScheduleRepository
 import com.teamani.moamoa.schedule.service.ScheduleService
 import com.teamani.moamoa.vote.dto.MyVoteSubmitRequest
 import com.teamani.moamoa.vote.dto.VoteConfirmRequest
-import com.teamani.moamoa.vote.entity.Vote
-import com.teamani.moamoa.vote.entity.VoteStatus
-import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.entity.VoteCandidate
+import com.teamani.moamoa.vote.entity.VoteSelection
+import com.teamani.moamoa.vote.entity.VoteSubmission
+import com.teamani.moamoa.vote.repository.VoteCandidateRepository
+import com.teamani.moamoa.vote.repository.VoteSelectionRepository
+import com.teamani.moamoa.vote.repository.VoteSubmissionRepository
 import com.teamani.moamoa.vote.service.VoteService
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
@@ -70,15 +73,23 @@ class VoteConcurrencyTests : BehaviorSpec() {
 
     // 요청을 원하는 시점에 멈추거나 서로 만나게 해 경합 순서를 재현하기 위해 spy 사용
     @MockitoSpyBean
-    lateinit var voteRepository: VoteRepository
+    lateinit var voteCandidateRepository: VoteCandidateRepository
+
+    @MockitoSpyBean
+    lateinit var voteSelectionRepository: VoteSelectionRepository
+
+    @Autowired
+    lateinit var voteSubmissionRepository: VoteSubmissionRepository
 
     private val firstTime = OffsetDateTime.parse("2026-11-01T19:00:00+09:00")
     private val secondTime = OffsetDateTime.parse("2026-11-02T19:00:00+09:00")
 
     init {
         afterTest {
-            reset(voteRepository)
-            voteRepository.deleteAll()
+            reset(voteCandidateRepository, voteSelectionRepository)
+            voteSelectionRepository.deleteAll()
+            voteSubmissionRepository.deleteAll()
+            voteCandidateRepository.deleteAll()
             scheduleRepository.deleteAll()
             memberRepository.deleteAll()
             meetingRepository.deleteAll()
@@ -86,11 +97,12 @@ class VoteConcurrencyTests : BehaviorSpec() {
 
         Given("후보가 2개인 투표가 진행 중일 때") {
             When("같은 구성원의 제출 2건이 동시에 들어오면") {
-                Then("일정 잠금으로 순서대로 처리되어 둘 다 성공하고 응답은 후보 수만큼만 남는다") {
+                Then("일정 잠금으로 순서대로 처리되어 둘 다 성공하고 선택·제출 기록은 하나씩만 남는다") {
                     val vote = savedVote("RACE0101")
-                    // 잠금이 없으면 두 요청이 모두 기존 응답 삭제 단계에서 만나 같은 후보 행을 함께 저장
+                    // 잠금이 없으면 두 요청이 모두 기존 선택 삭제 단계에서 만나 같은 선택·제출 기록을 함께 저장
                     val meet = meetingPoint(2)
-                    doAnswer(beforeReal(meet)).`when`(voteRepository).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
+                    doAnswer(beforeReal(voteSelectionRepository, meet)).`when`(voteSelectionRepository)
+                        .deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
                     val request = MyVoteSubmitRequest(listOf(firstTime))
 
                     val results = runConcurrently(
@@ -98,16 +110,18 @@ class VoteConcurrencyTests : BehaviorSpec() {
                     )
 
                     results shouldContainExactly listOf(null, null)
-                    respondedRows(vote).size shouldBe 2
+                    selectionsOf(vote).size shouldBe 1
+                    submissionsOf(vote).size shouldBe 1
                 }
             }
 
             When("투표 제출이 상태 검사를 통과한 직후 일정 확정이 들어오면") {
-                Then("확정은 제출이 끝날 때까지 기다린 뒤 처리되고, 제출 응답은 확정 전에 저장된다") {
+                Then("확정은 제출이 끝날 때까지 기다린 뒤 처리되고, 제출한 선택은 확정 전에 저장된다") {
                     val vote = savedVote("RACE0102")
-                    // 제출이 상태 검사를 마치고 기존 응답을 지우기 직전에 멈춤
+                    // 제출이 상태 검사를 마치고 기존 선택을 지우기 직전에 멈춤
                     val pause = Pause()
-                    doAnswer(beforeReal(pause::hold)).`when`(voteRepository).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
+                    doAnswer(beforeReal(voteSelectionRepository, pause::hold)).`when`(voteSelectionRepository)
+                        .deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
                     val submitRequest = MyVoteSubmitRequest(listOf(firstTime))
                     val executor = Executors.newFixedThreadPool(2)
 
@@ -130,16 +144,18 @@ class VoteConcurrencyTests : BehaviorSpec() {
                         executor.shutdownNow()
                     }
                     scheduleOf(vote).status shouldBe ScheduleStatus.CONFIRMED
-                    respondedRows(vote).size shouldBe 2
+                    selectionsOf(vote).size shouldBe 1
+                    submissionsOf(vote).size shouldBe 1
                 }
             }
 
             When("일정 확정이 상태 검사를 통과한 직후 투표 제출이 들어오면") {
-                Then("제출은 확정이 끝날 때까지 기다린 뒤 422로 거절되고 응답은 저장되지 않는다") {
+                Then("제출은 확정이 끝날 때까지 기다린 뒤 422로 거절되고 선택·제출 기록은 저장되지 않는다") {
                     val vote = savedVote("RACE0103")
                     // 확정이 일정을 잠그고 후보 목록을 읽기 직전에 멈춤
                     val pause = Pause()
-                    doAnswer(beforeReal(pause::hold)).`when`(voteRepository).findAllByScheduleId(anyLong())
+                    doAnswer(beforeReal(voteCandidateRepository, pause::hold)).`when`(voteCandidateRepository)
+                        .findAllByScheduleId(anyLong())
                     val submitRequest = MyVoteSubmitRequest(listOf(firstTime))
                     val executor = Executors.newFixedThreadPool(2)
 
@@ -161,18 +177,20 @@ class VoteConcurrencyTests : BehaviorSpec() {
                         pause.release()
                         executor.shutdownNow()
                     }
-                    reset(voteRepository)
+                    reset(voteCandidateRepository)
                     scheduleOf(vote).status shouldBe ScheduleStatus.CONFIRMED
-                    respondedRows(vote).size shouldBe 0
+                    selectionsOf(vote) shouldBe emptyList()
+                    submissionsOf(vote) shouldBe emptyList()
                 }
             }
 
             When("투표 제출이 상태 검사를 통과한 직후 일정 삭제가 들어오면") {
-                Then("삭제는 제출이 끝날 때까지 기다린 뒤 처리되고, 제출한 응답까지 함께 삭제되어 남지 않는다") {
+                Then("삭제는 제출이 끝날 때까지 기다린 뒤 처리되고, 제출한 선택·제출 기록과 후보까지 함께 삭제되어 남지 않는다") {
                     val vote = savedVote("RACE0105")
-                    // 제출이 일정을 잠그고 기존 응답을 지우기 직전에 멈춤
+                    // 제출이 일정을 잠그고 기존 선택을 지우기 직전에 멈춤
                     val pause = Pause()
-                    doAnswer(beforeReal(pause::hold)).`when`(voteRepository).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
+                    doAnswer(beforeReal(voteSelectionRepository, pause::hold)).`when`(voteSelectionRepository)
+                        .deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
                     val submitRequest = MyVoteSubmitRequest(listOf(firstTime))
                     val executor = Executors.newFixedThreadPool(2)
 
@@ -195,16 +213,19 @@ class VoteConcurrencyTests : BehaviorSpec() {
                         executor.shutdownNow()
                     }
                     scheduleRepository.findById(vote.scheduleId).isPresent shouldBe false
-                    voteRepository.findAllByScheduleId(vote.scheduleId) shouldBe emptyList()
+                    voteCandidateRepository.findAllByScheduleId(vote.scheduleId) shouldBe emptyList()
+                    selectionsOf(vote) shouldBe emptyList()
+                    submissionsOf(vote) shouldBe emptyList()
                 }
             }
 
             When("투표 제출이 구성원과 일정을 잠근 직후 그 구성원의 모임 나가기가 들어오면") {
-                Then("나가기는 제출이 끝날 때까지 기다린 뒤 처리되고, 나간 구성원의 투표 응답이 남지 않는다") {
+                Then("나가기는 제출이 끝날 때까지 기다린 뒤 처리되고, 나간 구성원의 선택·제출 기록이 남지 않는다") {
                     val vote = savedVote("RACE0106")
-                    // 제출이 구성원·일정을 잠그고 기존 응답을 지우기 직전에 멈춤
+                    // 제출이 구성원·일정을 잠그고 기존 선택을 지우기 직전에 멈춤
                     val pause = Pause()
-                    doAnswer(beforeReal(pause::hold)).`when`(voteRepository).deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
+                    doAnswer(beforeReal(voteSelectionRepository, pause::hold)).`when`(voteSelectionRepository)
+                        .deleteAllByScheduleIdAndMemberId(anyLong(), anyLong())
                     val submitRequest = MyVoteSubmitRequest(listOf(firstTime))
                     val executor = Executors.newFixedThreadPool(2)
 
@@ -226,18 +247,20 @@ class VoteConcurrencyTests : BehaviorSpec() {
                         pause.release()
                         executor.shutdownNow()
                     }
-                    reset(voteRepository)
+                    reset(voteSelectionRepository)
                     memberRepository.findById(vote.memberId).isPresent shouldBe false
-                    respondedRows(vote) shouldBe emptyList()
+                    selectionsOf(vote) shouldBe emptyList()
+                    submissionsOf(vote) shouldBe emptyList()
                 }
             }
 
             When("모임 나가기가 구성원을 잠근 직후 그 구성원의 투표 제출이 들어오면") {
-                Then("제출은 나가기가 끝날 때까지 기다린 뒤 403이고, 나간 구성원의 투표 응답은 생기지 않는다") {
+                Then("제출은 나가기가 끝날 때까지 기다린 뒤 403이고, 나간 구성원의 선택·제출 기록은 생기지 않는다") {
                     val vote = savedVote("RACE0107")
-                    // 나가기가 구성원을 잠그고 투표 응답을 지우기 직전에 멈춤
+                    // 나가기가 구성원을 잠그고 투표 선택을 지우기 직전에 멈춤
                     val pause = Pause()
-                    doAnswer(beforeReal(pause::hold)).`when`(voteRepository).deleteAllByMemberId(anyLong())
+                    doAnswer(beforeReal(voteSelectionRepository, pause::hold)).`when`(voteSelectionRepository)
+                        .deleteAllByMemberId(anyLong())
                     val submitRequest = MyVoteSubmitRequest(listOf(firstTime))
                     val executor = Executors.newFixedThreadPool(2)
 
@@ -259,9 +282,10 @@ class VoteConcurrencyTests : BehaviorSpec() {
                         pause.release()
                         executor.shutdownNow()
                     }
-                    reset(voteRepository)
+                    reset(voteSelectionRepository)
                     memberRepository.findById(vote.memberId).isPresent shouldBe false
-                    respondedRows(vote) shouldBe emptyList()
+                    selectionsOf(vote) shouldBe emptyList()
+                    submissionsOf(vote) shouldBe emptyList()
                 }
             }
 
@@ -270,7 +294,7 @@ class VoteConcurrencyTests : BehaviorSpec() {
                     val vote = savedVote("RACE0104")
                     // 잠금이 없으면 두 요청이 모두 VOTING 상태를 읽은 뒤 후보 목록 조회에서 만남
                     val meet = meetingPoint(2)
-                    doAnswer(beforeReal(meet)).`when`(voteRepository).findAllByScheduleId(anyLong())
+                    doAnswer(beforeReal(voteCandidateRepository, meet)).`when`(voteCandidateRepository).findAllByScheduleId(anyLong())
                     val times = listOf(firstTime, secondTime)
 
                     val results = runConcurrently(
@@ -289,36 +313,41 @@ class VoteConcurrencyTests : BehaviorSpec() {
 
     private data class SavedVote(val meetingId: Long, val memberId: Long, val scheduleId: Long)
 
-    // 관리자 PENDING 행 2개로 후보를 만든 투표 중 일정과 아직 응답하지 않은 구성원 저장
+    // 후보 2개인 투표 중 일정과 아직 응답하지 않은 구성원 저장
     private fun savedVote(inviteCode: String): SavedVote {
         val meetingId = checkNotNull(meetingRepository.save(Meeting(name = "모아모아", inviteCode = inviteCode)).id)
-        val adminMemberId = checkNotNull(
-            memberRepository.save(Member(meetingId = meetingId, userId = ADMIN_USER_ID, role = MemberRole.ADMIN)).id
-        )
+        memberRepository.save(Member(meetingId = meetingId, userId = ADMIN_USER_ID, role = MemberRole.ADMIN))
         val memberId = checkNotNull(
             memberRepository.save(Member(meetingId = meetingId, userId = MEMBER_USER_ID, role = MemberRole.MEMBER)).id
         )
         val scheduleId = checkNotNull(
             scheduleRepository.save(
-                Schedule(meetingId = meetingId, title = "11월 정기 모임", startsAt = firstTime, status = ScheduleStatus.VOTING)
+                Schedule(
+                    meetingId = meetingId,
+                    title = "11월 정기 모임",
+                    startsAt = firstTime,
+                    voteDeadlineAt = OffsetDateTime.now().plusDays(1),
+                    status = ScheduleStatus.VOTING
+                )
             ).id
         )
-        val deadline = OffsetDateTime.now().plusDays(1)
-        voteRepository.saveAll(
-            listOf(firstTime, secondTime).map { Vote(adminMemberId, scheduleId, it, VoteStatus.PENDING, endedAt = deadline) }
-        )
+        voteCandidateRepository.saveAll(listOf(firstTime, secondTime).map { VoteCandidate(scheduleId = scheduleId, meetingTime = it) })
         return SavedVote(meetingId, memberId, scheduleId)
     }
 
     private fun scheduleOf(vote: SavedVote): Schedule = scheduleRepository.findById(vote.scheduleId).orElseThrow()
 
-    private fun respondedRows(vote: SavedVote): List<Vote> =
-        voteRepository.findAllByScheduleId(vote.scheduleId).filter { it.memberId == vote.memberId }
+    // 후보가 지워져도 남은 행을 찾도록 후보를 거치지 않고 구성원 기준으로 조회
+    private fun selectionsOf(vote: SavedVote): List<VoteSelection> =
+        voteSelectionRepository.findAll().filter { it.memberId == vote.memberId }
+
+    private fun submissionsOf(vote: SavedVote): List<VoteSubmission> =
+        voteSubmissionRepository.findAll().filter { it.memberId == vote.memberId }
 
     // 끼워 넣은 동작 실행 후 실제 Repository 메서드 호출 (Spring Data 프록시 spy의 기본 응답이 실제 Repository 위임)
-    private fun beforeReal(action: () -> Unit) = Answer { invocation ->
+    private fun beforeReal(spy: Any, action: () -> Unit) = Answer { invocation ->
         action()
-        mockingDetails(voteRepository).mockCreationSettings.defaultAnswer.answer(invocation)
+        mockingDetails(spy).mockCreationSettings.defaultAnswer.answer(invocation)
     }
 
     // 정해진 수의 요청이 모두 도착하면 함께 진행, 잠금 대기로 다른 요청이 오지 못하면 대기 시간 후 진행

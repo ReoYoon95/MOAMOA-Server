@@ -19,14 +19,16 @@ import com.teamani.moamoa.vote.dto.VoteCreateResponse
 import com.teamani.moamoa.vote.dto.VoteDetailResponse
 import com.teamani.moamoa.vote.dto.VoteMemberResponse
 import com.teamani.moamoa.vote.dto.VoteParticipationResponse
-import com.teamani.moamoa.vote.entity.Vote
-import com.teamani.moamoa.vote.entity.VoteStatus
-import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.entity.VoteCandidate
+import com.teamani.moamoa.vote.entity.VoteSelection
+import com.teamani.moamoa.vote.entity.VoteSubmission
+import com.teamani.moamoa.vote.repository.VoteCandidateRepository
+import com.teamani.moamoa.vote.repository.VoteSelectionRepository
+import com.teamani.moamoa.vote.repository.VoteSubmissionRepository
 import org.hibernate.exception.ConstraintViolationException
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
@@ -35,14 +37,15 @@ class VoteService(
     private val memberService: MemberService,
     private val memberRepository: MemberRepository,
     private val scheduleRepository: ScheduleRepository,
-    private val voteRepository: VoteRepository,
+    private val voteCandidateRepository: VoteCandidateRepository,
+    private val voteSelectionRepository: VoteSelectionRepository,
+    private val voteSubmissionRepository: VoteSubmissionRepository,
     private val appUserRepository: AppUserRepository
 ) {
 
     @Transactional
     fun createVote(meetingId: Long, userId: Long, request: VoteCreateRequest): VoteCreateResponse {
-        val admin = memberService.validateAdmin(meetingId, userId)
-        val adminMemberId = checkNotNull(admin.id) { "구성원 식별자가 없습니다." }
+        memberService.validateAdmin(meetingId, userId)
 
         val meetingTimes = requireNotNull(request.meetingTimes) { "후보 시간은 1개 이상이어야 합니다." }
             .map { requireNotNull(it) { "후보 시간은 null일 수 없습니다." } }
@@ -56,23 +59,14 @@ class VoteService(
                 meetingId = meetingId,
                 title = requireNotNull(request.title) { "투표 제목은 필수입니다." },
                 startsAt = meetingTimes.first(),
+                voteDeadlineAt = voteDeadlineAt,
                 status = ScheduleStatus.VOTING
             )
         )
         val scheduleId = checkNotNull(schedule.id) { "일정 식별자가 생성되지 않았습니다." }
 
-        // 투표를 만든 관리자 행을 후보 수만큼 PENDING으로 저장해 후보 목록 기준으로 사용
-        voteRepository.saveAll(
-            meetingTimes.map {
-                Vote(
-                    memberId = adminMemberId,
-                    scheduleId = scheduleId,
-                    meetingTime = it,
-                    status = VoteStatus.PENDING,
-                    endedAt = voteDeadlineAt
-                )
-            }
-        )
+        // 후보는 일정에 딸린 행으로 저장해, 투표를 만든 구성원이 나가도 유지
+        voteCandidateRepository.saveAll(meetingTimes.map { VoteCandidate(scheduleId = scheduleId, meetingTime = it) })
 
         return VoteCreateResponse(
             scheduleId = scheduleId,
@@ -87,13 +81,14 @@ class VoteService(
         val me = memberService.validateMember(meetingId, userId)
         val myMemberId = checkNotNull(me.id) { "구성원 식별자가 없습니다." }
         val schedule = findSchedule(meetingId, scheduleId)
-        val votes = findVotes(scheduleId)
-        val voteDeadlineAt = votes.first().endedAt
+        val candidates = findCandidates(scheduleId)
+        val voteDeadlineAt = voteDeadlineOf(schedule)
 
-        val availableVotes = votes.filter { it.status == VoteStatus.AVAILABLE }
-        val availableCounts = availableVotes.groupingBy { it.meetingTime.toInstant() }.eachCount()
-        val mySelectedTimes = availableVotes.filter { it.memberId == myMemberId }.map { it.meetingTime.toInstant() }.toSet()
-        val respondedMemberIds = respondedMemberIds(votes)
+        val selections = voteSelectionRepository.findAllByScheduleId(scheduleId)
+        val availableCounts = selections.groupingBy { it.candidateId }.eachCount()
+        val mySelectedCandidateIds = selections.filter { it.memberId == myMemberId }.map { it.candidateId }.toSet()
+        // "가능한 시간 없음" 제출도 제출 기록이 있으므로 응답한 구성원으로 집계
+        val respondedMemberIds = voteSubmissionRepository.findAllByScheduleId(scheduleId).map { it.memberId }.toSet()
 
         return VoteDetailResponse(
             scheduleId = scheduleId,
@@ -105,11 +100,12 @@ class VoteService(
             respondedCount = respondedMemberIds.size.toLong(),
             myResponded = myMemberId in respondedMemberIds,
             // 아무도 고르지 않은 후보도 0명으로 포함
-            candidates = candidateTimes(votes).map { candidate ->
+            candidates = candidates.map { candidate ->
+                val candidateId = checkNotNull(candidate.id) { "후보 식별자가 없습니다." }
                 VoteCandidateResponse(
-                    meetingTime = candidate.atOffset(KST),
-                    availableCount = (availableCounts[candidate] ?: 0).toLong(),
-                    selectedByMe = candidate in mySelectedTimes
+                    meetingTime = candidate.meetingTime.withOffsetSameInstant(KST),
+                    availableCount = (availableCounts[candidateId] ?: 0).toLong(),
+                    selectedByMe = candidateId in mySelectedCandidateIds
                 )
             }
         )
@@ -126,8 +122,8 @@ class VoteService(
         val me = memberService.validateMemberForUpdate(meetingId, userId)
         val myMemberId = checkNotNull(me.id) { "구성원 식별자가 없습니다." }
         val schedule = findScheduleForUpdate(meetingId, scheduleId)
-        val votes = findVotes(scheduleId)
-        val voteDeadlineAt = votes.first().endedAt
+        val candidates = findCandidates(scheduleId)
+        val voteDeadlineAt = voteDeadlineOf(schedule)
 
         // 마감 이후이거나 VOTING이 아니면 기존 선택 유지
         if (schedule.status != ScheduleStatus.VOTING) {
@@ -140,32 +136,37 @@ class VoteService(
         val meetingTimes = requireNotNull(request.meetingTimes) { "선택한 후보 시간 목록은 필수입니다." }
             .map { requireNotNull(it) { "후보 시간은 null일 수 없습니다." } }
         validateNoDuplicate(meetingTimes)
-        val candidates = candidateTimes(votes)
         val selectedTimes = meetingTimes.map { it.toInstant() }.toSet()
-        if (!candidates.containsAll(selectedTimes)) {
+        val selectedCandidates = candidates.filter { it.meetingTime.toInstant() in selectedTimes }
+        if (selectedCandidates.size != selectedTimes.size) {
             throw ApiException(ErrorCode.VALIDATION_ERROR, "후보에 없는 시간이 포함되어 있습니다.")
         }
 
-        // 기존 응답을 지우고 모든 후보를 다시 저장해 created_at을 마지막 제출 시각으로 유지
+        // 기존 선택을 지우고 고른 후보만 다시 저장, 제출 기록은 마지막 제출 일시로 갱신
         val submittedAt = OffsetDateTime.now()
-        voteRepository.deleteAllByScheduleIdAndMemberId(scheduleId, myMemberId)
+        voteSelectionRepository.deleteAllByScheduleIdAndMemberId(scheduleId, myMemberId)
         try {
-            voteRepository.saveAllAndFlush(
-                candidates.map { candidate ->
-                    Vote(
-                        memberId = myMemberId,
-                        scheduleId = scheduleId,
-                        meetingTime = candidate.atOffset(KST),
-                        status = if (candidate in selectedTimes) VoteStatus.AVAILABLE else VoteStatus.UNAVAILABLE,
-                        createdAt = submittedAt,
-                        endedAt = voteDeadlineAt
+            voteSelectionRepository.saveAllAndFlush(
+                selectedCandidates.map { candidate ->
+                    VoteSelection(
+                        candidateId = checkNotNull(candidate.id) { "후보 식별자가 없습니다." },
+                        memberId = myMemberId
                     )
                 }
             )
+            // 위 일괄 삭제가 영속성 컨텍스트를 비우므로 제출 기록은 삭제 뒤에 조회
+            val submission = voteSubmissionRepository.findByScheduleIdAndMemberId(scheduleId, myMemberId)
+            if (submission == null) {
+                voteSubmissionRepository.saveAndFlush(
+                    VoteSubmission(scheduleId = scheduleId, memberId = myMemberId, submittedAt = submittedAt)
+                )
+            } else {
+                submission.resubmit(submittedAt)
+            }
         } catch (ex: DataIntegrityViolationException) {
             // 같은 일정의 제출은 일정 잠금으로 순서대로 처리되며, unique 제약 위반은 안전장치로 409 변환
             // 그 외 무결성 오류는 그대로 전달
-            if (!ex.violates(Vote.UK_SCHEDULE_ID_MEMBER_ID_MEETING_TIME)) {
+            if (!ex.violates(VoteSelection.UK_CANDIDATE_ID_MEMBER_ID) && !ex.violates(VoteSubmission.UK_SCHEDULE_ID_MEMBER_ID)) {
                 throw ex
             }
             throw ApiException(ErrorCode.CONFLICT, "투표 제출 중 충돌이 발생했습니다. 다시 시도해 주세요.")
@@ -173,7 +174,7 @@ class VoteService(
 
         return MyVoteSubmitResponse(
             scheduleId = scheduleId,
-            meetingTimes = candidates.filter { it in selectedTimes }.map { it.atOffset(KST) },
+            meetingTimes = selectedCandidates.map { it.meetingTime.withOffsetSameInstant(KST) },
             submittedAt = submittedAt.withOffsetSameInstant(KST)
         )
     }
@@ -182,12 +183,11 @@ class VoteService(
     fun getVoteParticipation(meetingId: Long, userId: Long, scheduleId: Long): VoteParticipationResponse {
         memberService.validateAdmin(meetingId, userId)
         findSchedule(meetingId, scheduleId)
-        val votes = findVotes(scheduleId)
+        findCandidates(scheduleId)
 
-        // 응답한 구성원별 마지막 제출 시각 (한 번에 저장한 행은 created_at이 같음)
-        val submittedAtByMemberId = votes.filter { it.status != VoteStatus.PENDING }
-            .groupBy { it.memberId }
-            .mapValues { (_, memberVotes) -> memberVotes.maxOf { it.createdAt } }
+        // 응답한 구성원별 마지막 제출 시각
+        val submittedAtByMemberId = voteSubmissionRepository.findAllByScheduleId(scheduleId)
+            .associate { it.memberId to it.submittedAt }
 
         // 조회 시점의 구성원 전체 대상 (투표 생성 후 가입자 포함, 1-7과 같은 memberId 오름차순)
         val meetingMembers = memberRepository.findAllByMeetingIdOrderByIdAsc(meetingId)
@@ -222,7 +222,7 @@ class VoteService(
     ): VoteConfirmResponse {
         memberService.validateAdmin(meetingId, userId)
         val schedule = findScheduleForUpdate(meetingId, scheduleId)
-        val votes = findVotes(scheduleId)
+        val candidates = findCandidates(scheduleId)
 
         // 마감 전에도 확정 가능, 이미 확정·취소된 일정은 변경 불가
         if (schedule.status != ScheduleStatus.VOTING) {
@@ -230,11 +230,11 @@ class VoteService(
         }
 
         val meetingTime = requireNotNull(request.meetingTime) { "확정할 후보 시간은 필수입니다." }
-        if (meetingTime.toInstant() !in candidateTimes(votes)) {
+        if (candidates.none { it.meetingTime.toInstant() == meetingTime.toInstant() }) {
             throw ApiException(ErrorCode.VALIDATION_ERROR, "후보에 없는 시간입니다.")
         }
 
-        // 변경 감지로 확정 시간과 상태 반영 (vote 행은 확정 후 조회를 위해 유지)
+        // 변경 감지로 확정 시간과 상태 반영 (후보·선택·제출 기록은 확정 후 조회를 위해 유지)
         schedule.startsAt = meetingTime
         schedule.status = ScheduleStatus.CONFIRMED
 
@@ -256,18 +256,15 @@ class VoteService(
         scheduleRepository.findByIdAndMeetingIdForUpdate(scheduleId, meetingId)
             ?: throw ApiException(ErrorCode.NOT_FOUND, VOTE_NOT_FOUND_MESSAGE)
 
-    // 투표 행이 없는 일정(직접 등록한 일정)은 투표가 없는 것으로 판단
-    private fun findVotes(scheduleId: Long): List<Vote> =
-        voteRepository.findAllByScheduleId(scheduleId)
+    // 후보가 없는 일정(직접 등록한 일정)은 투표가 없는 것으로 판단, 후보는 시간 오름차순
+    private fun findCandidates(scheduleId: Long): List<VoteCandidate> =
+        voteCandidateRepository.findAllByScheduleId(scheduleId)
             .ifEmpty { throw ApiException(ErrorCode.NOT_FOUND, VOTE_NOT_FOUND_MESSAGE) }
+            .sortedBy { it.meetingTime.toInstant() }
 
-    // 일정의 vote 행 meeting_time을 같은 순간 기준으로 중복 제거 후 오름차순 정렬한 후보 목록
-    private fun candidateTimes(votes: List<Vote>): List<Instant> =
-        votes.map { it.meetingTime.toInstant() }.distinct().sorted()
-
-    // PENDING이 아닌 행이 있는 구성원을 응답한 구성원으로 판단
-    private fun respondedMemberIds(votes: List<Vote>): Set<Long> =
-        votes.filter { it.status != VoteStatus.PENDING }.map { it.memberId }.toSet()
+    // 투표로 만든 일정은 생성 시 마감 일시를 저장하므로 후보가 있으면 항상 존재
+    private fun voteDeadlineOf(schedule: Schedule): OffsetDateTime =
+        checkNotNull(schedule.voteDeadlineAt) { "투표 마감 일시가 없습니다." }
 
     // VOTING 상태이고 마감 전이면 투표 진행 중
     private fun isVotingOpen(schedule: Schedule, voteDeadlineAt: OffsetDateTime): Boolean =

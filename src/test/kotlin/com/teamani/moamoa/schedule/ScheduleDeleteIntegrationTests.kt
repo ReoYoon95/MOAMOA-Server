@@ -19,9 +19,12 @@ import com.teamani.moamoa.settlement.entity.SettlementMember
 import com.teamani.moamoa.settlement.entity.SettlementStatus
 import com.teamani.moamoa.settlement.repository.SettlementMemberRepository
 import com.teamani.moamoa.settlement.repository.SettlementRepository
-import com.teamani.moamoa.vote.entity.Vote
-import com.teamani.moamoa.vote.entity.VoteStatus
-import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.entity.VoteCandidate
+import com.teamani.moamoa.vote.entity.VoteSelection
+import com.teamani.moamoa.vote.entity.VoteSubmission
+import com.teamani.moamoa.vote.repository.VoteCandidateRepository
+import com.teamani.moamoa.vote.repository.VoteSelectionRepository
+import com.teamani.moamoa.vote.repository.VoteSubmissionRepository
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -54,7 +57,13 @@ class ScheduleDeleteIntegrationTests : BehaviorSpec() {
     lateinit var attendanceRepository: AttendanceRepository
 
     @Autowired
-    lateinit var voteRepository: VoteRepository
+    lateinit var voteCandidateRepository: VoteCandidateRepository
+
+    @Autowired
+    lateinit var voteSelectionRepository: VoteSelectionRepository
+
+    @Autowired
+    lateinit var voteSubmissionRepository: VoteSubmissionRepository
 
     @Autowired
     lateinit var settlementMemberRepository: SettlementMemberRepository
@@ -73,8 +82,8 @@ class ScheduleDeleteIntegrationTests : BehaviorSpec() {
             val meetingId = savedMeeting()
             val scheduleId = savedSchedule(meetingId)
             val otherScheduleId = savedSchedule(meetingId)
-            saveRecords(scheduleId)
-            saveRecords(otherScheduleId)
+            val candidateId = saveRecords(scheduleId)
+            val otherCandidateId = saveRecords(otherScheduleId)
             val settlement = savedSettlement(meetingId, scheduleId)
             val settlementId = checkNotNull(settlement.id)
             val paymentId = savedPayment(settlementId)
@@ -85,7 +94,7 @@ class ScheduleDeleteIntegrationTests : BehaviorSpec() {
                 Then("일정과 해당 일정의 출석·투표 기록이 삭제된다") {
                     scheduleRepository.findById(scheduleId).isPresent shouldBe false
                     attendanceRepository.findAllByScheduleId(scheduleId) shouldBe emptyList()
-                    voteRepository.findAllByScheduleId(scheduleId) shouldBe emptyList()
+                    voteRecordCounts(scheduleId, candidateId) shouldBe listOf(0, 0, 0)
                 }
 
                 Then("정산은 ID·금액·상태와 납부 내역이 그대로 남고 연결된 일정만 해제된다") {
@@ -104,7 +113,7 @@ class ScheduleDeleteIntegrationTests : BehaviorSpec() {
 
                 Then("다른 일정의 출석·투표 기록은 남는다") {
                     attendanceRepository.findAllByScheduleId(otherScheduleId).size shouldBe 1
-                    voteRepository.findAllByScheduleId(otherScheduleId).size shouldBe 1
+                    voteRecordCounts(otherScheduleId, otherCandidateId) shouldBe listOf(1, 1, 1)
                 }
             }
         }
@@ -112,7 +121,7 @@ class ScheduleDeleteIntegrationTests : BehaviorSpec() {
         Given("연결 기록을 모두 정리한 뒤 마지막 일정 삭제에서 오류가 나는 상황에서") {
             val meetingId = savedMeeting()
             val scheduleId = savedSchedule(meetingId)
-            saveRecords(scheduleId)
+            val candidateId = saveRecords(scheduleId)
             val settlementId = checkNotNull(savedSettlement(meetingId, scheduleId).id)
 
             When("일정을 삭제하면") {
@@ -126,7 +135,7 @@ class ScheduleDeleteIntegrationTests : BehaviorSpec() {
                     exception.message shouldBe "일정 삭제 실패"
                     scheduleRepository.findById(scheduleId).isPresent shouldBe true
                     attendanceRepository.findAllByScheduleId(scheduleId).size shouldBe 1
-                    voteRepository.findAllByScheduleId(scheduleId).size shouldBe 1
+                    voteRecordCounts(scheduleId, candidateId) shouldBe listOf(1, 1, 1)
                     settlementRepository.findById(settlementId).orElseThrow().scheduleId shouldBe scheduleId
                 }
             }
@@ -135,7 +144,7 @@ class ScheduleDeleteIntegrationTests : BehaviorSpec() {
         Given("출석·투표 기록이 있는 일정을 관리자가 아닌 사용자나 종료된 모임에서 삭제하려 할 때") {
             val meetingId = savedMeeting()
             val scheduleId = savedSchedule(meetingId)
-            saveRecords(scheduleId)
+            val candidateId = saveRecords(scheduleId)
             val endedMeetingId = savedMeeting(ended = true)
             val endedMeetingScheduleId = savedSchedule(endedMeetingId)
 
@@ -148,7 +157,7 @@ class ScheduleDeleteIntegrationTests : BehaviorSpec() {
                     exception.errorCode shouldBe ErrorCode.FORBIDDEN
                     scheduleRepository.findById(scheduleId).isPresent shouldBe true
                     attendanceRepository.findAllByScheduleId(scheduleId).size shouldBe 1
-                    voteRepository.findAllByScheduleId(scheduleId).size shouldBe 1
+                    voteRecordCounts(scheduleId, candidateId) shouldBe listOf(1, 1, 1)
                 }
             }
 
@@ -188,18 +197,25 @@ class ScheduleDeleteIntegrationTests : BehaviorSpec() {
             ).id
         )
 
-    private fun saveRecords(scheduleId: Long) {
+    // 출석 기록과 투표 후보·선택·제출 기록을 하나씩 저장하고 후보 ID 반환
+    private fun saveRecords(scheduleId: Long): Long {
         attendanceRepository.save(Attendance(memberId = 3L, scheduleId = scheduleId, status = AttendanceStatus.PRESENT))
-        voteRepository.save(
-            Vote(
-                memberId = 3L,
-                scheduleId = scheduleId,
-                meetingTime = OffsetDateTime.parse("2099-10-11T19:00:00+09:00"),
-                status = VoteStatus.AVAILABLE,
-                endedAt = OffsetDateTime.parse("2099-10-10T23:59:00+09:00")
-            )
+        val candidateId = checkNotNull(
+            voteCandidateRepository.save(
+                VoteCandidate(scheduleId = scheduleId, meetingTime = OffsetDateTime.parse("2099-10-11T19:00:00+09:00"))
+            ).id
         )
+        voteSelectionRepository.save(VoteSelection(candidateId = candidateId, memberId = 3L))
+        voteSubmissionRepository.save(VoteSubmission(scheduleId = scheduleId, memberId = 3L, submittedAt = SUBMITTED_AT))
+        return candidateId
     }
+
+    // 일정의 후보·선택·제출 기록 수 (선택은 후보가 지워져도 남은 행을 찾도록 후보 ID로 조회)
+    private fun voteRecordCounts(scheduleId: Long, candidateId: Long): List<Int> = listOf(
+        voteCandidateRepository.findAllByScheduleId(scheduleId).size,
+        voteSelectionRepository.findAll().count { it.candidateId == candidateId },
+        voteSubmissionRepository.findAllByScheduleId(scheduleId).size
+    )
 
     private fun savedSettlement(meetingId: Long, scheduleId: Long): Settlement =
         settlementRepository.save(
