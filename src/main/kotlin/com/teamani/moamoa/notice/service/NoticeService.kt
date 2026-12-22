@@ -120,7 +120,7 @@ class NoticeService(
         return NoticeDeleteResponse(noticeId = noticeId)
     }
 
-    // 공지 고정(15-1): 모임 → 요청자 → 공지 순서로 잠가, 두 관리자가 동시에 다른 공지를 고정해도 나중에 처리된 공지 1개만 남김
+    // 공지 고정(15-1): 모임 → 요청자 → 공지 → 기존 고정 공지 순서로 잠가, 두 관리자가 동시에 다른 공지를 고정해도 나중에 처리된 공지 1개만 남김
     @Transactional
     fun pinNotice(meetingId: Long, noticeId: Long, userId: Long): NoticePinResponse {
         // 모임 없음·종료 404
@@ -134,7 +134,7 @@ class NoticeService(
 
         // 이미 고정된 공지면 그대로 200, 아니면 기존 고정을 해제한 뒤 고정
         if (notice.pinnedAt == null) {
-            noticeRepository.findAllByMeetingIdAndPinnedAtIsNotNull(meetingId).forEach { it.unpin() }
+            noticeRepository.findPinnedByMeetingIdForUpdate(meetingId).forEach { it.unpin() }
             notice.pin()
         }
 

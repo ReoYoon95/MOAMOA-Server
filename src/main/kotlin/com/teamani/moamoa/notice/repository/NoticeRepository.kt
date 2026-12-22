@@ -18,8 +18,11 @@ interface NoticeRepository : JpaRepository<Notice, Long> {
     )
     fun findAllByMeetingId(meetingId: Long, pageable: Pageable): Page<Notice>
 
-    // 모임의 고정 공지 조회 (모임당 최대 1개)
-    fun findAllByMeetingIdAndPinnedAtIsNotNull(meetingId: Long): List<Notice>
+    // 모임의 고정 공지 잠금 조회 (모임당 최대 1개)
+    // 같은 공지를 수정·삭제 중이면 끝난 뒤의 값을 읽어, 고정을 해제할 때 수정 내용을 이전 값으로 덮어쓰지 않게 함
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select n from Notice n where n.meetingId = :meetingId and n.pinnedAt is not null")
+    fun findPinnedByMeetingIdForUpdate(meetingId: Long): List<Notice>
 
     // 같은 공지의 읽음 처리·삭제를 직렬화 (트랜잭션이 끝날 때까지 같은 공지의 다른 요청은 대기)
     @Lock(LockModeType.PESSIMISTIC_WRITE)

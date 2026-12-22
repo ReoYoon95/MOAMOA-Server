@@ -8,6 +8,7 @@ import com.teamani.moamoa.member.repository.MemberRepository
 import com.teamani.moamoa.global.exception.ApiException
 import com.teamani.moamoa.global.exception.ErrorCode
 import com.teamani.moamoa.notice.dto.NoticeCreateRequest
+import com.teamani.moamoa.notice.dto.NoticeUpdateRequest
 import com.teamani.moamoa.notice.repository.NoticeReadRepository
 import com.teamani.moamoa.notice.repository.NoticeRepository
 import com.teamani.moamoa.notice.service.NoticeService
@@ -28,6 +29,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import org.springframework.transaction.support.TransactionTemplate
+import java.util.Optional
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -38,7 +40,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 // 실제 트랜잭션·DB에서 두 관리자가 동시에 서로 다른 공지를 고정해도 모임 잠금으로 순서대로 처리되어 고정 공지가 1개인지,
-// 요청자가 나가는 중이면 잠근 뒤 다시 확인해 403인지 검증
+// 요청자가 나가는 중이면 잠근 뒤 다시 확인해 403인지, 기존 고정 공지의 수정·삭제와 겹쳐도 그 결과를 덮어쓰지 않는지 검증
 @SpringBootTest
 @ActiveProfiles("test")
 class NoticePinConcurrencyTests : BehaviorSpec() {
@@ -92,7 +94,7 @@ class NoticePinConcurrencyTests : BehaviorSpec() {
                     }
                     noticeRepository.findById(first).orElseThrow().pinnedAt.shouldBeNull()
                     noticeRepository.findById(second).orElseThrow().pinnedAt.shouldNotBeNull()
-                    noticeRepository.findAllByMeetingIdAndPinnedAtIsNotNull(meetingId).size shouldBe 1
+                    noticeRepository.findAll().count { it.pinnedAt != null } shouldBe 1
                 }
             }
 
@@ -134,6 +136,76 @@ class NoticePinConcurrencyTests : BehaviorSpec() {
                     noticeRepository.findById(notice).orElseThrow().pinnedAt.shouldBeNull()
                 }
             }
+
+            When("고정 공지를 수정하는 중에 다른 관리자가 다른 공지를 고정하면") {
+                Then("고정 요청은 수정이 끝날 때까지 기다린 뒤 고정만 옮기고, 수정한 제목은 유지된다") {
+                    val (meetingId, pinned, other) = savedPinnedNotice("PINLOCK3")
+
+                    val error = pinWhile(meetingId, other) {
+                        noticeService.updateNotice(
+                            meetingId, pinned, ADMIN_USER_ID, NoticeUpdateRequest(title = Optional.of("수정된 제목"))
+                        )
+                    }
+
+                    error.shouldBeNull()
+                    val updated = noticeRepository.findById(pinned).orElseThrow()
+                    updated.title shouldBe "수정된 제목"
+                    updated.pinnedAt.shouldBeNull()
+                    noticeRepository.findById(other).orElseThrow().pinnedAt.shouldNotBeNull()
+                }
+            }
+
+            When("고정 공지를 삭제하는 중에 다른 관리자가 다른 공지를 고정하면") {
+                Then("고정 요청은 삭제가 끝날 때까지 기다린 뒤 성공하고 새 공지가 고정된다") {
+                    val (meetingId, pinned, other) = savedPinnedNotice("PINLOCK4")
+
+                    val error = pinWhile(meetingId, other) { noticeService.deleteNotice(meetingId, pinned, ADMIN_USER_ID) }
+
+                    error.shouldBeNull()
+                    noticeRepository.findById(pinned).isPresent shouldBe false
+                    noticeRepository.findById(other).orElseThrow().pinnedAt.shouldNotBeNull()
+                }
+            }
+        }
+    }
+
+    private data class PinnedNotice(val meetingId: Long, val pinned: Long, val other: Long)
+
+    // 관리자 2명과 고정 공지 1개, 고정하지 않은 공지 1개가 있는 모임
+    private fun savedPinnedNotice(inviteCode: String): PinnedNotice {
+        val meetingId = checkNotNull(meetingRepository.save(Meeting(name = "모아모아", inviteCode = inviteCode)).id)
+        memberRepository.save(Member(meetingId = meetingId, userId = ADMIN_USER_ID, role = MemberRole.ADMIN))
+        memberRepository.save(Member(meetingId = meetingId, userId = SUB_ADMIN_USER_ID, role = MemberRole.ADMIN))
+        val pinned = createdNotice(meetingId)
+        noticeService.pinNotice(meetingId, pinned, ADMIN_USER_ID)
+        return PinnedNotice(meetingId, pinned, createdNotice(meetingId))
+    }
+
+    // change를 끝낸 트랜잭션을 커밋하기 전에 멈춘 사이 다른 공지를 고정하고, 고정 요청의 예외(성공이면 null) 반환
+    private fun pinWhile(meetingId: Long, noticeId: Long, change: () -> Unit): Throwable? {
+        val changed = CountDownLatch(1)
+        val finishChange = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+
+        try {
+            val changing = executor.start {
+                transactionTemplate.executeWithoutResult {
+                    change()
+                    changed.countDown()
+                    finishChange.await(5, TimeUnit.SECONDS)
+                }
+            }
+            changed.await(5, TimeUnit.SECONDS) shouldBe true
+            val pin = executor.start { noticeService.pinNotice(meetingId, noticeId, SUB_ADMIN_USER_ID) }
+
+            shouldThrow<TimeoutException> { pin.get(WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+            finishChange.countDown()
+
+            changing.get(10, TimeUnit.SECONDS).shouldBeNull()
+            return pin.get(10, TimeUnit.SECONDS)
+        } finally {
+            finishChange.countDown()
+            executor.shutdownNow()
         }
     }
 

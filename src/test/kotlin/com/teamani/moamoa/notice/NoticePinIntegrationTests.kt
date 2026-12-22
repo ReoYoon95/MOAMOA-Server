@@ -165,7 +165,7 @@ class NoticePinIntegrationTests : BehaviorSpec() {
 
                     pinnedAt(first).shouldNotBeNull()
                     pinnedAt(newNotice).shouldBeNull()
-                    noticeRepository.findAllByMeetingIdAndPinnedAtIsNotNull(group.meetingId).map { it.id } shouldContainExactly listOf(first)
+                    pinnedNoticeIds(group.meetingId) shouldContainExactly listOf(first)
                 }
             }
 
@@ -177,7 +177,7 @@ class NoticePinIntegrationTests : BehaviorSpec() {
 
                     noticeService.deleteNotice(group.meetingId, first, ADMIN_USER_ID)
 
-                    noticeRepository.findAllByMeetingIdAndPinnedAtIsNotNull(group.meetingId) shouldBe emptyList()
+                    pinnedNoticeIds(group.meetingId) shouldBe emptyList()
                 }
             }
         }
@@ -296,6 +296,9 @@ class NoticePinIntegrationTests : BehaviorSpec() {
         noticeService.createNotice(group.meetingId, ADMIN_USER_ID, NoticeCreateRequest(title = "공지", content = "내용")).noticeId
 
     private fun pinnedAt(noticeId: Long) = noticeRepository.findById(noticeId).orElseThrow().pinnedAt
+
+    private fun pinnedNoticeIds(meetingId: Long) =
+        noticeRepository.findAll().filter { it.meetingId == meetingId && it.pinnedAt != null }.map { it.id }
 
     companion object {
         private const val ADMIN_USER_ID = 9811L
