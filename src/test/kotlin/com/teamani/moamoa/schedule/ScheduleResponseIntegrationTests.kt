@@ -34,6 +34,7 @@ import org.springframework.test.web.servlet.post
 import org.springframework.test.web.servlet.put
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -103,7 +104,7 @@ class ScheduleResponseIntegrationTests : BehaviorSpec() {
                 Then("C가 참석 현황을 조회하면 상태별 인원·명단과 실제 마감(시작 일시)이 나오고 C의 응답은 없다") {
                     mockMvc.get(url) { header(HttpHeaders.AUTHORIZATION, group.c.token) }.andExpect {
                         status { isOk() }
-                        jsonPath("$.data.responseDeadlineAt") { value(startsAt.withOffsetSameInstant(KST).toString()) }
+                        jsonPath("$.data.responseDeadlineAt") { value(startsAt.withOffsetSameInstant(KST).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)) }
                         jsonPath("$.data.myStatus") { value(null as Any?) }
                         jsonPath("$.data.summary.attendingCount") { value(0) }
                         jsonPath("$.data.summary.notAttendingCount") { value(1) }
@@ -259,7 +260,7 @@ class ScheduleResponseIntegrationTests : BehaviorSpec() {
                 val scheduleId = JsonPath.read<Int>(created, "$.data.scheduleId")
                 mockMvc.get("$base/$scheduleId") { header(HttpHeaders.AUTHORIZATION, group.a.token) }.andExpect {
                     jsonPath("$.data.preparation") { value("러닝화, 물") }
-                    jsonPath("$.data.responseDeadlineAt") { value(startAt.minusDays(1).withOffsetSameInstant(KST).toString()) }
+                    jsonPath("$.data.responseDeadlineAt") { value(startAt.minusDays(1).withOffsetSameInstant(KST).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)) }
                 }
 
                 // 시작 일시를 마감보다 앞당기면 400
