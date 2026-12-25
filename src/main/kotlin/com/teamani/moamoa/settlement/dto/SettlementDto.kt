@@ -153,10 +153,17 @@ data class SettlementDetailResponse(
     val payments: List<PaymentResponse>?
 )
 
+// 반려되면 UNPAID로 돌아가고 submittedAt은 남으므로, UNPAID + submittedAt 있음 = 반려됨
 data class MyPaymentResponse(
     val paymentId: Long,
     val amount: Int,
-    val status: PaymentStatus
+    val status: PaymentStatus,
+    // 납부 완료를 제출한 일시 (제출 전이면 null)
+    val submittedAt: OffsetDateTime?,
+    // 승인 일시 (승인 전이면 null, 환불해도 남음)
+    val confirmedAt: OffsetDateTime?,
+    // 반려 사유 (반려되지 않았거나 사유 없이 반려했으면 null, 다시 제출하면 지워짐)
+    val rejectionReason: String?
 )
 
 data class PaymentSummaryResponse(
@@ -198,9 +205,15 @@ data class PaymentResponse(
     val memberId: Long,
     // 모임을 나갔거나 탈퇴한 구성원은 "탈퇴한 사용자"
     val userName: String,
+    // 모임을 나갔거나 탈퇴했으면 true (미납이어도 승인 가능, 명세 4-5)
+    val hasLeftMeeting: Boolean,
     val amount: Int,
     val status: PaymentStatus,
     val submittedAt: OffsetDateTime?,
+    // 승인 일시 (승인 전이면 null, 환불해도 남음)
+    val confirmedAt: OffsetDateTime?,
+    // 반려 사유 (반려되지 않았거나 사유 없이 반려했으면 null, 다시 제출하면 지워짐)
+    val rejectionReason: String?,
     val refundedAt: OffsetDateTime?
 )
 

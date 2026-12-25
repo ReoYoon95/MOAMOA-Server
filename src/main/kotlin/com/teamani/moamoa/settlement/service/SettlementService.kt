@@ -188,7 +188,14 @@ class SettlementService(
             replacesSettlementId = settlement.replacesSettlementId,
             replacedBySettlementId = settlementRepository.findByReplacesSettlementId(settlementId)?.id,
             myPayment = myPayment?.let {
-                MyPaymentResponse(paymentId = checkNotNull(it.id) { "납부 항목 식별자가 없습니다." }, amount = it.amount, status = it.status)
+                MyPaymentResponse(
+                    paymentId = checkNotNull(it.id) { "납부 항목 식별자가 없습니다." },
+                    amount = it.amount,
+                    status = it.status,
+                    submittedAt = it.submittedAt?.withOffsetSameInstant(KST),
+                    confirmedAt = it.confirmedAt?.withOffsetSameInstant(KST),
+                    rejectionReason = it.rejectionReason
+                )
             },
             summary = PaymentSummaryResponse(
                 totalCount = payments.size,
@@ -594,13 +601,18 @@ class SettlementService(
         val usersById = appUserRepository.findAllById(membersById.values.map { it.userId }).associateBy { it.id }
 
         return payments.map { payment ->
+            val member = membersById[payment.memberId]
             PaymentResponse(
                 paymentId = checkNotNull(payment.id) { "납부 항목 식별자가 없습니다." },
                 memberId = payment.memberId,
-                userName = membersById[payment.memberId]?.let { usersById[it.userId] }?.name ?: WITHDRAWN_USER_NAME,
+                userName = member?.let { usersById[it.userId] }?.name ?: WITHDRAWN_USER_NAME,
+                // 납부 승인(4-5)의 나간 구성원 판단(hasLeftMeeting)과 같은 기준: 이 모임의 구성원 행이 없으면 나간 구성원
+                hasLeftMeeting = member == null,
                 amount = payment.amount,
                 status = payment.status,
                 submittedAt = payment.submittedAt?.withOffsetSameInstant(KST),
+                confirmedAt = payment.confirmedAt?.withOffsetSameInstant(KST),
+                rejectionReason = payment.rejectionReason,
                 refundedAt = payment.refundedAt?.withOffsetSameInstant(KST)
             )
         }

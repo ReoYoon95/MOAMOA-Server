@@ -402,8 +402,15 @@ class SettlementServiceTests : BehaviorSpec({
                     id = 81L, settlementId = 40L, memberId = 1L, amount = 15000,
                     status = PaymentStatus.PENDING, submittedAt = OffsetDateTime.parse("2026-10-15T11:00:00Z")
                 ),
-                SettlementMember(id = 82L, settlementId = 40L, memberId = 5L, amount = 15000, status = PaymentStatus.PAID),
-                SettlementMember(id = 83L, settlementId = 40L, memberId = 9L, amount = 15000),
+                SettlementMember(
+                    id = 82L, settlementId = 40L, memberId = 5L, amount = 15000, status = PaymentStatus.PAID,
+                    submittedAt = OffsetDateTime.parse("2026-10-15T09:00:00Z"), confirmedAt = OffsetDateTime.parse("2026-10-16T03:00:00Z")
+                ),
+                // 반려되어 미납으로 돌아간 납부 (제출 일시는 남음)
+                SettlementMember(
+                    id = 83L, settlementId = 40L, memberId = 9L, amount = 15000,
+                    submittedAt = OffsetDateTime.parse("2026-10-15T10:00:00Z"), rejectionReason = "입금 내역이 없습니다."
+                ),
                 SettlementMember(id = 84L, settlementId = 40L, memberId = 8001L, amount = 15000),
                 // #50 전 데이터처럼 다른 모임(2) 구성원이 대상에 들어간 경우
                 SettlementMember(id = 85L, settlementId = 40L, memberId = 9001L, amount = 15000)
@@ -430,6 +437,14 @@ class SettlementServiceTests : BehaviorSpec({
                 // 모임을 나간 구성원(8001)과 다른 모임 구성원(9001)은 "탈퇴한 사용자"
                 payments.map { it.userName } shouldBe listOf("사용자101", "사용자105", "사용자109", "탈퇴한 사용자", "탈퇴한 사용자")
                 payments[0].submittedAt.toString() shouldBe "2026-10-15T20:00+09:00"
+                // "탈퇴한 사용자"와 같은 기준으로 나간 구성원 여부 표시
+                payments.map { it.hasLeftMeeting } shouldBe listOf(false, false, false, true, true)
+                payments.map { it.confirmedAt?.toString() } shouldBe listOf(null, "2026-10-16T12:00+09:00", null, null, null)
+                payments.map { it.rejectionReason } shouldBe listOf(null, null, "입금 내역이 없습니다.", null, null)
+                // 확인 대기 중인 내 납부는 제출 일시만 있음
+                myPayment.submittedAt.toString() shouldBe "2026-10-15T20:00+09:00"
+                myPayment.confirmedAt.shouldBeNull()
+                myPayment.rejectionReason.shouldBeNull()
                 response.noticeId.shouldBeNull()
                 response.scheduleTitle shouldBe "10월 정기 모임"
                 response.scheduleStartAt.toString() shouldBe "2026-10-11T19:00+09:00"
@@ -441,10 +456,27 @@ class SettlementServiceTests : BehaviorSpec({
                 .thenReturn(Member(id = 5L, meetingId = 1L, userId = 105L, role = MemberRole.MEMBER))
             val response = settlementService.getSettlement(1L, 105L, 40L)
 
-            Then("본인 납부 정보와 합계만 반환하고 구성원별 납부 목록은 null이다") {
-                response.myPayment.shouldNotBeNull().paymentId shouldBe 82L
+            Then("본인 납부 정보(승인 일시 포함)와 합계만 반환하고 구성원별 납부 목록은 null이다") {
+                val myPayment = response.myPayment.shouldNotBeNull()
+                myPayment.paymentId shouldBe 82L
+                myPayment.confirmedAt.toString() shouldBe "2026-10-16T12:00+09:00"
+                myPayment.rejectionReason.shouldBeNull()
                 response.summary.totalCount shouldBe 5
                 response.payments.shouldBeNull()
+            }
+        }
+
+        When("반려된 일반 구성원(MEMBER)이 다시 조회하면") {
+            `when`(memberService.validateMember(1L, 109L))
+                .thenReturn(Member(id = 9L, meetingId = 1L, userId = 109L, role = MemberRole.MEMBER))
+            val response = settlementService.getSettlement(1L, 109L, 40L)
+
+            Then("미납 상태와 함께 제출 일시와 반려 사유를 반환한다") {
+                val myPayment = response.myPayment.shouldNotBeNull()
+                myPayment.status shouldBe PaymentStatus.UNPAID
+                myPayment.submittedAt.toString() shouldBe "2026-10-15T19:00+09:00"
+                myPayment.confirmedAt.shouldBeNull()
+                myPayment.rejectionReason shouldBe "입금 내역이 없습니다."
             }
         }
     }
@@ -526,6 +558,22 @@ class SettlementServiceTests : BehaviorSpec({
 
             Then("정산이 완료 상태가 된다") {
                 settlement.status shouldBe SettlementStatus.COMPLETED
+            }
+        }
+
+        When("확인 대기 중 모임을 나가 반려된 구성원의 미납을 바로 승인하면") {
+            val payment = SettlementMember(
+                id = 84L, settlementId = 40L, memberId = 8001L, amount = 15000,
+                submittedAt = OffsetDateTime.parse("2026-10-15T10:00:00Z"), rejectionReason = "입금 내역이 없습니다."
+            )
+            `when`(settlementRepository.findByIdAndMeetingIdForUpdate(40L, 1L)).thenReturn(settlement(40L))
+            `when`(settlementMemberRepository.findByIdAndSettlementId(84L, 40L)).thenReturn(payment)
+            `when`(settlementMemberRepository.findAllBySettlementIdOrderByIdAsc(40L)).thenReturn(listOf(payment))
+            settlementService.approvePayment(1L, 1L, 40L, 84L)
+
+            Then("완납으로 바뀌고 이전 반려 사유는 지워진다") {
+                payment.status shouldBe PaymentStatus.PAID
+                payment.rejectionReason.shouldBeNull()
             }
         }
 

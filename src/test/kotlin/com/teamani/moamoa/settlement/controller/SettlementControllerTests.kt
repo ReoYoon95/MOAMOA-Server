@@ -3,17 +3,22 @@ package com.teamani.moamoa.settlement.controller
 import com.teamani.moamoa.global.auth.JwtTokenProvider
 import com.teamani.moamoa.global.exception.ApiException
 import com.teamani.moamoa.global.exception.ErrorCode
+import com.teamani.moamoa.settlement.dto.MyPaymentResponse
 import com.teamani.moamoa.settlement.dto.PaymentApproveResponse
 import com.teamani.moamoa.settlement.dto.PaymentRefundResponse
 import com.teamani.moamoa.settlement.dto.PaymentRejectResponse
+import com.teamani.moamoa.settlement.dto.PaymentResponse
 import com.teamani.moamoa.settlement.dto.PaymentSubmitResponse
+import com.teamani.moamoa.settlement.dto.PaymentSummaryResponse
 import com.teamani.moamoa.settlement.dto.SettlementCancelResponse
 import com.teamani.moamoa.settlement.dto.SettlementCreateRequest
 import com.teamani.moamoa.settlement.dto.SettlementCreateResponse
+import com.teamani.moamoa.settlement.dto.SettlementDetailResponse
 import com.teamani.moamoa.settlement.dto.SettlementListResponse
 import com.teamani.moamoa.settlement.dto.SettlementSummaryResponse
 import com.teamani.moamoa.settlement.entity.PaymentStatus
 import com.teamani.moamoa.settlement.entity.SettlementStatus
+import com.teamani.moamoa.settlement.entity.SettlementType
 import com.teamani.moamoa.settlement.service.SettlementService
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -175,6 +180,71 @@ class SettlementControllerTests : BehaviorSpec() {
                         jsonPath("$.data.settlements[0].memberCount") { value(3) }
                         jsonPath("$.data.settlements[0].scheduleId") { value(null as Any?) }
                         jsonPath("$.data.settlements[0].myPaymentStatus") { value(null as Any?) }
+                    }
+                }
+            }
+        }
+
+        Given("정산 상세 조회 요청(GET /v1/meetings/{meetingId}/settlements/{settlementId})이 주어졌을 때") {
+            When("관리자가 API를 호출하면") {
+                Then("내 납부와 구성원별 납부에 제출·승인 일시, 반려 사유, 나간 구성원 여부를 반환하고 값이 없으면 null이다") {
+                    `when`(settlementService.getSettlement(1L, 1L, 40L)).thenReturn(
+                        SettlementDetailResponse(
+                            settlementId = 40L,
+                            title = "10월 정기 모임 식비",
+                            scheduleId = null,
+                            scheduleTitle = null,
+                            scheduleStartAt = null,
+                            totalAmount = 30000,
+                            bankName = "국민은행",
+                            accountNumber = "123456789012",
+                            accountHolder = "김모아",
+                            dueAt = OffsetDateTime.parse("2026-10-20T23:59:00+09:00"),
+                            status = SettlementStatus.IN_PROGRESS,
+                            settlementType = SettlementType.GENERAL,
+                            noticeId = null,
+                            canceledAt = null,
+                            cancelReason = null,
+                            replacesSettlementId = null,
+                            replacedBySettlementId = null,
+                            myPayment = MyPaymentResponse(
+                                paymentId = 81L,
+                                amount = 15000,
+                                status = PaymentStatus.UNPAID,
+                                submittedAt = OffsetDateTime.parse("2026-10-15T19:00:00+09:00"),
+                                confirmedAt = null,
+                                rejectionReason = "입금 내역이 없습니다."
+                            ),
+                            summary = PaymentSummaryResponse(
+                                totalCount = 2, unpaidCount = 1, pendingCount = 0, paidCount = 1, refundedCount = 0, paidAmount = 15000
+                            ),
+                            payments = listOf(
+                                PaymentResponse(
+                                    paymentId = 82L,
+                                    memberId = 8001L,
+                                    userName = "탈퇴한 사용자",
+                                    hasLeftMeeting = true,
+                                    amount = 15000,
+                                    status = PaymentStatus.PAID,
+                                    submittedAt = null,
+                                    confirmedAt = OffsetDateTime.parse("2026-10-16T12:00:00+09:00"),
+                                    rejectionReason = null,
+                                    refundedAt = null
+                                )
+                            )
+                        )
+                    )
+
+                    mockMvc.get("/v1/meetings/1/settlements/40") {
+                        header(HttpHeaders.AUTHORIZATION, BEARER_TOKEN)
+                    }.andExpect {
+                        status { isOk() }
+                        jsonPath("$.data.myPayment.submittedAt") { value("2026-10-15T19:00:00+09:00") }
+                        jsonPath("$.data.myPayment.confirmedAt") { value(null as Any?) }
+                        jsonPath("$.data.myPayment.rejectionReason") { value("입금 내역이 없습니다.") }
+                        jsonPath("$.data.payments[0].hasLeftMeeting") { value(true) }
+                        jsonPath("$.data.payments[0].confirmedAt") { value("2026-10-16T12:00:00+09:00") }
+                        jsonPath("$.data.payments[0].rejectionReason") { value(null as Any?) }
                     }
                 }
             }

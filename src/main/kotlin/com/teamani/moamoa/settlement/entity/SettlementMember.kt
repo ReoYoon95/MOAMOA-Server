@@ -64,10 +64,11 @@ class SettlementMember(
         rejectionReason = null
     }
 
-    // 관리자 승인: 완납 처리
+    // 관리자 승인: 완납 처리, 나간 구성원은 재제출 없이 승인되므로 이전 반려 사유도 지움
     fun approve(confirmedAt: OffsetDateTime) {
         status = PaymentStatus.PAID
         this.confirmedAt = confirmedAt
+        rejectionReason = null
     }
 
     // 관리자 반려: 미납으로 되돌리고 사유만 남김
