@@ -616,6 +616,18 @@ class SettlementServiceTests : BehaviorSpec({
             }
         }
 
+        When("반려 사유가 공백뿐이면") {
+            val payment = SettlementMember(id = 81L, settlementId = 40L, memberId = 1L, amount = 15000, status = PaymentStatus.PENDING)
+            `when`(settlementMemberRepository.findByIdAndSettlementId(81L, 40L)).thenReturn(payment)
+            val response = settlementService.rejectPayment(1L, 1L, 40L, 81L, "   ")
+
+            Then("사유 없이 반려한 것으로 저장하고 null을 반환한다") {
+                payment.status shouldBe PaymentStatus.UNPAID
+                payment.rejectionReason.shouldBeNull()
+                response.rejectionReason.shouldBeNull()
+            }
+        }
+
         When("이미 완납된 납부면") {
             `when`(settlementMemberRepository.findByIdAndSettlementId(81L, 40L)).thenReturn(
                 SettlementMember(id = 81L, settlementId = 40L, memberId = 1L, amount = 15000, status = PaymentStatus.PAID)

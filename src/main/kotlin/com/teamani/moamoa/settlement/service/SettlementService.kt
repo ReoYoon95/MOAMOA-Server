@@ -279,7 +279,8 @@ class SettlementService(
         requireNotCanceled(settlement)
         requirePending(payment, "확인 대기 상태의 납부만 반려할 수 있습니다.")
 
-        payment.reject(reason)
+        // 정산 취소와 같이 공백만 있는 사유는 사유 없음으로 저장
+        payment.reject(reason?.trim()?.takeIf { it.isNotEmpty() })
 
         // TODO: 푸시 알림 - 해당 구성원에게 반려 안내 알림 발송
 
