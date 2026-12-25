@@ -194,9 +194,11 @@ class SettlementPaymentConcurrencyTests : BehaviorSpec() {
 
         Given("확인 대기(PENDING)인 납부 항목에 승인과 반려가 동시에 들어올 때") {
             val meetingId = savedMeeting()
+            // 모임에 없는 구성원이면 나간 구성원으로 보고 반려 후에도 승인되므로(4-5) 실제 구성원을 저장
+            val memberId = checkNotNull(memberRepository.save(Member(meetingId = meetingId, userId = MEMBER_USER_ID, role = MemberRole.MEMBER)).id)
             val settlementId = savedSettlement(meetingId)
             // 다른 대상자가 남아 있으면 승인돼도 정산이 완료되지 않으므로 대상자는 한 명
-            val paymentId = savedPayment(settlementId, 1L, PaymentStatus.PENDING)
+            val paymentId = savedPayment(settlementId, memberId, PaymentStatus.PENDING)
 
             When("두 요청을 동시에 실행하면") {
                 val (approveError, rejectError) = runConcurrently(
