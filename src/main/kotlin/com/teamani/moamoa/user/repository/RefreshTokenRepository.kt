@@ -12,6 +12,9 @@ interface RefreshTokenRepository : JpaRepository<RefreshToken, Long> {
     // 발급 순서대로 조회 (발급 시각이 같으면 먼저 만든 토큰 먼저)
     fun findAllByUserIdOrderByCreatedAtAscIdAsc(userId: Long): List<RefreshToken>
 
+    // 이 토큰 말고 같은 기기의 다른 토큰이 있는지 확인
+    fun existsByUserIdAndDeviceIdAndIdNot(userId: Long, deviceId: String, id: Long): Boolean
+
     // 재발급: 기기 ID 없이 로그인한 토큰에 기기 ID 저장 (이미 삭제됐거나 다른 기기의 토큰이 됐으면 0)
     @Modifying(flushAutomatically = true)
     @Query("update RefreshToken r set r.deviceId = :deviceId where r.id = :id and (r.deviceId is null or r.deviceId = :deviceId)")

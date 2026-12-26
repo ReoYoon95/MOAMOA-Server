@@ -244,6 +244,44 @@ class AuthIntegrationTests : BehaviorSpec() {
             }
         }
 
+        Given("기기 ID 없는 이전 토큰이 남은 채 같은 기기에서 기기 ID로 새로 로그인했을 때") {
+            val email = "device-adopt-old@example.com"
+            val userId = signUp(email)
+            val deviceId = UUID.randomUUID()
+            val oldLogin = authService.login(LoginRequest(email, PASSWORD))
+            val newLogin = authService.login(LoginRequest(email, PASSWORD), deviceId)
+
+            When("이전 토큰으로 그 기기에서 재발급하면") {
+                val exception = shouldThrow<ApiException> {
+                    authService.refresh(TokenRefreshRequest(oldLogin.refreshToken), deviceId)
+                }
+
+                Then("401이고 그 기기의 토큰은 새로 로그인한 1개로 유지된다") {
+                    exception.errorCode shouldBe ErrorCode.UNAUTHORIZED
+                    refreshTokenRepository.findAllByUserIdOrderByCreatedAtAscIdAsc(userId)
+                        .filter { it.deviceId == deviceId.toString() }
+                        .map { it.tokenHash } shouldBe listOf(sha256(newLogin.refreshToken))
+                }
+            }
+        }
+
+        Given("기기 ID 없는 토큰으로 같은 기기가 동시에 여러 번 재발급할 때") {
+            val email = "device-adopt-same@example.com"
+            signUp(email)
+            val login = authService.login(LoginRequest(email, PASSWORD))
+            val deviceId = UUID.randomUUID()
+
+            When("4건이 동시에 들어오면") {
+                val results = runConcurrently(
+                    List(4) { { authService.refresh(TokenRefreshRequest(login.refreshToken), deviceId) } }
+                )
+
+                Then("모두 성공한다") {
+                    results.filterNotNull() shouldBe emptyList()
+                }
+            }
+        }
+
         Given("기기 ID 없는 토큰으로 서로 다른 두 기기가 동시에 재발급할 때") {
             val email = "device-adopt-race@example.com"
             signUp(email)

@@ -58,9 +58,12 @@ class TokenService(
         }
 
         // 기기 ID 없이 로그인한 토큰은 처음 받은 기기 ID를 저장해, 같은 기기로 다시 로그인할 때 1대로 셈
+        // 그 기기에서 이미 새로 로그인했으면 이전 토큰이므로 401 (기기마다 토큰 1개)
         if (token.deviceId == null && deviceId != null) {
             val tokenId = checkNotNull(token.id) { "리프레시 토큰 식별자가 없습니다." }
-            if (refreshTokenRepository.assignDeviceId(tokenId, deviceId.toString()) == 0) {
+            if (refreshTokenRepository.existsByUserIdAndDeviceIdAndIdNot(token.userId, deviceId.toString(), tokenId) ||
+                refreshTokenRepository.assignDeviceId(tokenId, deviceId.toString()) == 0
+            ) {
                 throw ApiException(ErrorCode.UNAUTHORIZED, INVALID_REFRESH_TOKEN_MESSAGE)
             }
         }
