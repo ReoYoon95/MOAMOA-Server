@@ -122,64 +122,61 @@ class TokenServiceTests : BehaviorSpec({
         val tokenHash = sha256(refreshToken)
 
         When("저장된 토큰이 없으면") {
-            Then("401 UNAUTHORIZED이고 새 토큰을 저장하지 않는다") {
+            Then("401 UNAUTHORIZED이고 액세스 토큰을 발급하지 않는다") {
                 val exception = shouldThrow<ApiException> { tokenService.reissueTokens(refreshToken) }
 
                 exception.errorCode shouldBe ErrorCode.UNAUTHORIZED
-                verify(refreshTokenRepository, never()).save(any(RefreshToken::class.java))
+                verify(jwtTokenProvider, never()).createAccessToken(anyLong())
             }
         }
 
         When("토큰이 만료되었으면") {
-            Then("401 UNAUTHORIZED이고 토큰을 삭제하거나 새로 저장하지 않는다") {
+            Then("401 UNAUTHORIZED이고 액세스 토큰을 발급하지 않는다") {
                 `when`(refreshTokenRepository.findByTokenHash(tokenHash))
                     .thenReturn(token(1L, expiresAt = OffsetDateTime.now().minusMinutes(1)))
 
                 val exception = shouldThrow<ApiException> { tokenService.reissueTokens(refreshToken) }
 
                 exception.errorCode shouldBe ErrorCode.UNAUTHORIZED
-                verify(refreshTokenRepository, never()).deleteByTokenHash(anyString())
-                verify(refreshTokenRepository, never()).save(any(RefreshToken::class.java))
+                verify(jwtTokenProvider, never()).createAccessToken(anyLong())
             }
         }
 
-        When("다른 요청이 같은 토큰을 먼저 사용해 삭제할 토큰이 없으면") {
-            Then("401 UNAUTHORIZED이고 새 토큰을 저장하지 않는다") {
-                `when`(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(token(1L))
-                `when`(refreshTokenRepository.deleteByTokenHash(tokenHash)).thenReturn(0)
+        When("사용자 잠금을 기다리는 사이 토큰이 삭제됐으면") {
+            Then("401 UNAUTHORIZED이고 액세스 토큰을 발급하지 않는다") {
+                `when`(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(token(1L), null)
 
                 val exception = shouldThrow<ApiException> { tokenService.reissueTokens(refreshToken) }
 
                 exception.errorCode shouldBe ErrorCode.UNAUTHORIZED
-                verify(refreshTokenRepository, never()).save(any(RefreshToken::class.java))
+                verify(jwtTokenProvider, never()).createAccessToken(anyLong())
             }
         }
 
         When("토큰 주인이 탈퇴했으면") {
-            Then("401 UNAUTHORIZED이고 토큰을 삭제하거나 새로 저장하지 않는다") {
+            Then("401 UNAUTHORIZED이고 액세스 토큰을 발급하지 않는다") {
                 `when`(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(token(1L))
                 `when`(appUserRepository.findByIdForUpdate(userId)).thenReturn(user(deletedAt = OffsetDateTime.now()))
 
                 val exception = shouldThrow<ApiException> { tokenService.reissueTokens(refreshToken) }
 
                 exception.errorCode shouldBe ErrorCode.UNAUTHORIZED
-                verify(refreshTokenRepository, never()).deleteByTokenHash(anyString())
-                verify(refreshTokenRepository, never()).save(any(RefreshToken::class.java))
+                verify(jwtTokenProvider, never()).createAccessToken(anyLong())
             }
         }
 
         When("유효한 토큰이면") {
-            Then("사용자를 잠근 뒤 기존 토큰을 삭제하고 같은 사용자에게 새 토큰 쌍을 발급한다") {
+            Then("사용자를 잠근 뒤 토큰을 다시 확인하고, 리프레시 토큰은 그대로 둔 채 액세스 토큰만 새로 발급한다") {
                 `when`(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(token(1L))
-                `when`(refreshTokenRepository.deleteByTokenHash(tokenHash)).thenReturn(1)
 
                 val tokens = tokenService.reissueTokens(refreshToken)
 
                 tokens.accessToken shouldBe "access"
+                tokens.refreshToken shouldBe refreshToken
                 val order = inOrder(appUserRepository, refreshTokenRepository)
                 order.verify(appUserRepository).findByIdForUpdate(userId)
-                order.verify(refreshTokenRepository).deleteByTokenHash(tokenHash)
-                order.verify(refreshTokenRepository).save(any(RefreshToken::class.java))
+                order.verify(refreshTokenRepository).findByTokenHash(tokenHash)
+                verify(refreshTokenRepository, never()).save(any(RefreshToken::class.java))
                 // 재발급 한 번에 사용자 잠금도 한 번
                 verify(appUserRepository).findByIdForUpdate(userId)
             }

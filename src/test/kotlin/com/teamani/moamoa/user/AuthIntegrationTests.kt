@@ -132,18 +132,20 @@ class AuthIntegrationTests : BehaviorSpec() {
         Given("유효한 리프레시 토큰이 있을 때") {
             val email = "refresh-user@example.com"
             signUp(email)
-            val first = authService.login(LoginRequest(email, PASSWORD))
+            val login = authService.login(LoginRequest(email, PASSWORD))
+            val before = checkNotNull(refreshTokenRepository.findByTokenHash(sha256(login.refreshToken)))
 
-            When("재발급하면") {
-                val reissued = authService.refresh(TokenRefreshRequest(first.refreshToken))
+            When("같은 토큰으로 두 번 재발급하면") {
+                val reissued = List(2) { authService.refresh(TokenRefreshRequest(login.refreshToken)) }
 
-                Then("새 토큰을 발급하고 기존 토큰은 다시 쓸 수 없다") {
-                    reissued.refreshToken shouldNotBe first.refreshToken
-
-                    val exception = shouldThrow<ApiException> {
-                        authService.refresh(TokenRefreshRequest(first.refreshToken))
+                Then("두 번 모두 액세스 토큰을 발급하고, 리프레시 토큰과 만료 일시는 바뀌지 않는다") {
+                    reissued.forEach {
+                        it.accessToken shouldNotBe ""
+                        it.refreshToken shouldBe login.refreshToken
                     }
-                    exception.errorCode shouldBe ErrorCode.UNAUTHORIZED
+                    val after = checkNotNull(refreshTokenRepository.findByTokenHash(sha256(login.refreshToken)))
+                    after.id shouldBe before.id
+                    after.expiresAt.toInstant() shouldBe before.expiresAt.toInstant()
                 }
             }
         }
@@ -169,18 +171,18 @@ class AuthIntegrationTests : BehaviorSpec() {
 
         Given("같은 리프레시 토큰으로 재발급 요청이 동시에 들어올 때") {
             val email = "refresh-concurrent@example.com"
-            signUp(email)
+            val userId = signUp(email)
             val login = authService.login(LoginRequest(email, PASSWORD))
+            val tokensBefore = refreshTokenRepository.findAllByUserIdOrderByCreatedAtAscIdAsc(userId).map { it.id }
 
             When("요청을 동시에 실행하면") {
                 val results = runConcurrently(
                     List(4) { { authService.refresh(TokenRefreshRequest(login.refreshToken)) } }
                 )
 
-                Then("한 요청만 성공하고 나머지는 UNAUTHORIZED다") {
-                    results.count { it == null } shouldBe 1
-                    results.filterNotNull().map { (it as ApiException).errorCode }.toSet() shouldBe
-                        setOf(ErrorCode.UNAUTHORIZED)
+                Then("모두 성공하고 저장된 리프레시 토큰은 늘거나 바뀌지 않는다") {
+                    results.filterNotNull() shouldBe emptyList()
+                    refreshTokenRepository.findAllByUserIdOrderByCreatedAtAscIdAsc(userId).map { it.id } shouldBe tokensBefore
                 }
             }
         }
@@ -246,7 +248,7 @@ class AuthIntegrationTests : BehaviorSpec() {
 
                 Then("오류 없이 끝나지만 토큰 주인의 리프레시 토큰은 삭제되지 않는다") {
                     refreshTokenRepository.findByTokenHash(sha256(ownerLogin.refreshToken)) shouldNotBe null
-                    authService.refresh(TokenRefreshRequest(ownerLogin.refreshToken)).refreshToken shouldNotBe ownerLogin.refreshToken
+                    authService.refresh(TokenRefreshRequest(ownerLogin.refreshToken)).refreshToken shouldBe ownerLogin.refreshToken
                 }
             }
         }

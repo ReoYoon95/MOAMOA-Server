@@ -33,7 +33,7 @@ class TokenService(
         return createTokens(userId)
     }
 
-    // 기존 토큰을 삭제하고 새 토큰으로 교체 (이미 사용했거나 만료된 토큰, 탈퇴한 사용자의 토큰은 401)
+    // 리프레시 토큰은 그대로 두고 액세스 토큰만 새로 발급 (없거나 만료된 토큰, 탈퇴한 사용자의 토큰은 401)
     @Transactional
     fun reissueTokens(refreshToken: String): IssuedTokens {
         val tokenHash = sha256(refreshToken)
@@ -46,12 +46,15 @@ class TokenService(
         // 잠금 순서는 발급과 같이 사용자 → 토큰
         lockActiveUser(token.userId)
 
-        // 같은 토큰의 동시 요청은 삭제에 성공한 한 요청만 재발급
-        if (refreshTokenRepository.deleteByTokenHash(tokenHash) == 0) {
+        // 잠금을 기다리는 사이 비밀번호 재설정이나 다른 기기 로그인으로 토큰이 삭제됐으면 401
+        if (refreshTokenRepository.findByTokenHash(tokenHash) == null) {
             throw ApiException(ErrorCode.UNAUTHORIZED, INVALID_REFRESH_TOKEN_MESSAGE)
         }
 
-        return createTokens(token.userId)
+        return IssuedTokens(
+            accessToken = jwtTokenProvider.createAccessToken(token.userId),
+            refreshToken = refreshToken
+        )
     }
 
     // 요청한 사용자의 토큰만 삭제. 이미 삭제됐거나 다른 사용자의 토큰이어도 예외 없이 처리 (토큰 존재 여부를 알리지 않음)
