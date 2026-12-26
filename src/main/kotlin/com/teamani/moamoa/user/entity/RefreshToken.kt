@@ -26,6 +26,10 @@ class RefreshToken(
     @Column(nullable = false, length = 255)
     val tokenHash: String,
 
+    // 로그인한 기기의 ID (앱이 만든 UUID, 기기 ID 없이 로그인했으면 null)
+    @Column(length = 36)
+    val deviceId: String? = null,
+
     // 만료 일시 (발급 후 30일)
     @Column(nullable = false)
     val expiresAt: OffsetDateTime,

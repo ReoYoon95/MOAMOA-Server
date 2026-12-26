@@ -90,7 +90,7 @@ class UserServiceTests : BehaviorSpec({
             Then("CONFLICT 예외가 발생하고 저장과 토큰 발급은 호출되지 않는다") {
                 exception.errorCode shouldBe ErrorCode.CONFLICT
                 verify(appUserRepository, never()).saveAndFlush(any(AppUser::class.java))
-                verify(tokenService, never()).issueTokens(anyLong())
+                verify(tokenService, never()).issueTokens(anyLong(), any())
             }
         }
 

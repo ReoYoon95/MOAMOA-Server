@@ -10,6 +10,7 @@ import com.teamani.moamoa.user.repository.AppUserRepository
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.util.UUID
 
 @Service
 class AuthService(
@@ -19,7 +20,7 @@ class AuthService(
 ) {
 
     @Transactional
-    fun login(request: LoginRequest): TokenResponse {
+    fun login(request: LoginRequest, deviceId: UUID? = null): TokenResponse {
         val email = requireNotNull(request.email) { "이메일은 필수입니다." }.lowercase()
         val password = requireNotNull(request.password) { "비밀번호는 필수입니다." }
 
@@ -29,12 +30,12 @@ class AuthService(
             ?.takeIf { it.deletedAt == null && passwordEncoder.matches(password, it.password) }
             ?: throw ApiException(ErrorCode.UNAUTHORIZED, "이메일 또는 비밀번호가 올바르지 않습니다.")
 
-        return toResponse(tokenService.issueTokens(checkNotNull(user.id) { "사용자 식별자가 없습니다." }))
+        return toResponse(tokenService.issueTokens(checkNotNull(user.id) { "사용자 식별자가 없습니다." }, deviceId))
     }
 
     @Transactional
-    fun refresh(request: TokenRefreshRequest): TokenResponse =
-        toResponse(tokenService.reissueTokens(requireNotNull(request.refreshToken) { "리프레시 토큰은 필수입니다." }))
+    fun refresh(request: TokenRefreshRequest, deviceId: UUID? = null): TokenResponse =
+        toResponse(tokenService.reissueTokens(requireNotNull(request.refreshToken) { "리프레시 토큰은 필수입니다." }, deviceId))
 
     @Transactional
     fun logout(userId: Long, request: LogoutRequest) {

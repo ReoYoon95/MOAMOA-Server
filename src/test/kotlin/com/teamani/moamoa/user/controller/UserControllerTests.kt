@@ -14,6 +14,7 @@ import org.springframework.http.MediaType
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.post
+import java.util.UUID
 
 // 실제 MVC 설정(요청 검증 + GlobalExceptionHandler)으로 회원가입 API 응답 형식을 검증
 @WebMvcTest(controllers = [UserController::class])
@@ -45,6 +46,30 @@ class UserControllerTests : BehaviorSpec() {
                 password = "moamoa1234",
                 agreedToTerms = true
             )
+
+            When("X-Device-Id 헤더를 함께 보내면") {
+                Then("기기 ID를 전달한다") {
+                    val deviceId = UUID.randomUUID()
+                    `when`(userService.signUp(request, deviceId)).thenReturn(
+                        UserSignUpResponse(
+                            userId = 7L,
+                            name = "김모아",
+                            email = "moa@example.com",
+                            accessToken = "access-token",
+                            refreshToken = "refresh-token"
+                        )
+                    )
+
+                    mockMvc.post("/v1/users") {
+                        header("X-Device-Id", deviceId)
+                        contentType = MediaType.APPLICATION_JSON
+                        content = json(valid)
+                    }.andExpect {
+                        status { isCreated() }
+                        jsonPath("$.data.accessToken") { value("access-token") }
+                    }
+                }
+            }
 
             When("API를 호출하면") {
                 Then("201 Created와 공통 응답 형식으로 사용자 정보와 토큰을 반환한다") {

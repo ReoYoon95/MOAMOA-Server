@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import java.time.OffsetDateTime
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -187,6 +188,106 @@ class AuthIntegrationTests : BehaviorSpec() {
             }
         }
 
+        Given("기기 3대에서 로그인한 사용자가 있을 때") {
+            val email = "device-id@example.com"
+            val (deviceA, deviceB, deviceC, deviceD) = List(4) { UUID.randomUUID() }
+            val userId = signUp(email, deviceA)
+            fun deviceIds() = refreshTokenRepository.findAllByUserIdOrderByCreatedAtAscIdAsc(userId).map { it.deviceId }
+            val oldLogin = authService.login(LoginRequest(email, PASSWORD), deviceB)
+            authService.login(LoginRequest(email, PASSWORD), deviceC)
+
+            When("이미 로그인한 기기에서 다시 로그인하면") {
+                val newLogin = authService.login(LoginRequest(email, PASSWORD), deviceB)
+
+                Then("그 기기의 토큰만 교체되고 다른 기기의 로그인은 유지된다") {
+                    deviceIds() shouldBe listOf(deviceA, deviceC, deviceB).map { it.toString() }
+                    refreshTokenRepository.findByTokenHash(sha256(oldLogin.refreshToken)) shouldBe null
+                    authService.refresh(TokenRefreshRequest(newLogin.refreshToken), deviceB).refreshToken shouldBe newLogin.refreshToken
+                }
+            }
+
+            When("새 기기에서 로그인하면") {
+                authService.login(LoginRequest(email, PASSWORD), deviceD)
+
+                Then("로그인한 지 가장 오래된 기기가 로그아웃된다") {
+                    deviceIds() shouldBe listOf(deviceC, deviceB, deviceD).map { it.toString() }
+                }
+            }
+        }
+
+        Given("기기 ID 없이 로그인한 사용자가 있을 때") {
+            val email = "device-adopt@example.com"
+            val userId = signUp(email)
+            val login = authService.login(LoginRequest(email, PASSWORD))
+            val deviceId = UUID.randomUUID()
+
+            When("기기 ID를 보내 재발급하면") {
+                authService.refresh(TokenRefreshRequest(login.refreshToken), deviceId)
+
+                Then("그 기기의 토큰이 되어 다른 기기에서는 재발급할 수 없다") {
+                    refreshTokenRepository.findByTokenHash(sha256(login.refreshToken))?.deviceId shouldBe deviceId.toString()
+                    listOf(UUID.randomUUID(), null).forEach { other ->
+                        shouldThrow<ApiException> { authService.refresh(TokenRefreshRequest(login.refreshToken), other) }
+                            .errorCode shouldBe ErrorCode.UNAUTHORIZED
+                    }
+                }
+            }
+
+            When("같은 기기에서 다시 로그인하면") {
+                authService.login(LoginRequest(email, PASSWORD), deviceId)
+
+                Then("이전 토큰이 교체되어 1대로 센다") {
+                    refreshTokenRepository.findAllByUserIdOrderByCreatedAtAscIdAsc(userId)
+                        .map { it.deviceId } shouldBe listOf(null, deviceId.toString())
+                    refreshTokenRepository.findByTokenHash(sha256(login.refreshToken)) shouldBe null
+                }
+            }
+        }
+
+        Given("기기 ID 없는 토큰으로 서로 다른 두 기기가 동시에 재발급할 때") {
+            val email = "device-adopt-race@example.com"
+            signUp(email)
+            val login = authService.login(LoginRequest(email, PASSWORD))
+
+            When("2건이 동시에 들어오면") {
+                val results = runConcurrently(
+                    List(2) { { authService.refresh(TokenRefreshRequest(login.refreshToken), UUID.randomUUID()) } }
+                )
+
+                Then("한 기기만 성공하고 다른 기기는 401이다") {
+                    results.count { it == null } shouldBe 1
+                    (results.filterNotNull().single() as ApiException).errorCode shouldBe ErrorCode.UNAUTHORIZED
+                }
+            }
+        }
+
+        Given("한 기기에서 두 계정으로 로그인할 때") {
+            val deviceId = UUID.randomUUID()
+            val userIds = listOf("device-shared-1@example.com", "device-shared-2@example.com").map { signUp(it, deviceId) }
+
+            Then("계정마다 따로 세어 서로의 토큰을 지우지 않는다") {
+                userIds.forEach { userId ->
+                    refreshTokenRepository.findAllByUserIdOrderByCreatedAtAscIdAsc(userId).size shouldBe 1
+                }
+            }
+        }
+
+        Given("같은 기기에서 동시에 여러 번 로그인할 때") {
+            val email = "device-concurrent@example.com"
+            val userId = signUp(email)
+            val deviceId = UUID.randomUUID()
+
+            When("4건이 동시에 들어오면") {
+                val results = runConcurrently(List(4) { { authService.login(LoginRequest(email, PASSWORD), deviceId) } })
+
+                Then("모두 성공하고 그 기기의 토큰은 1개만 남는다") {
+                    results.filterNotNull() shouldBe emptyList()
+                    refreshTokenRepository.findAllByUserIdOrderByCreatedAtAscIdAsc(userId)
+                        .map { it.deviceId } shouldBe listOf(null, deviceId.toString())
+                }
+            }
+        }
+
         Given("없거나 만료된 리프레시 토큰이 주어졌을 때") {
             val userId = signUp("refresh-expired@example.com")
             refreshTokenRepository.save(
@@ -254,9 +355,10 @@ class AuthIntegrationTests : BehaviorSpec() {
         }
     }
 
-    private fun signUp(email: String): Long =
+    private fun signUp(email: String, deviceId: UUID? = null): Long =
         userService.signUp(
-            UserSignUpRequest(name = "김모아", email = email, password = PASSWORD, agreedToTerms = true)
+            UserSignUpRequest(name = "김모아", email = email, password = PASSWORD, agreedToTerms = true),
+            deviceId
         ).userId
 
     // 모든 작업을 같은 시점에 시작하고, 작업별 예외(성공이면 null)를 순서대로 반환

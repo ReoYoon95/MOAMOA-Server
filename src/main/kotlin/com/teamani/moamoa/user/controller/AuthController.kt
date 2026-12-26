@@ -12,8 +12,10 @@ import jakarta.validation.Valid
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import java.util.UUID
 
 @RestController
 @RequestMapping("/v1/auth")
@@ -22,12 +24,18 @@ class AuthController(
 ) {
 
     @PostMapping("/login")
-    fun login(@Valid @RequestBody request: LoginRequest): ResponseEntity<CommonResponse<TokenResponse>> =
-        ResponseEntity.ok(CommonResponse(data = authService.login(request)))
+    fun login(
+        @RequestHeader("X-Device-Id", required = false) deviceId: UUID?,
+        @Valid @RequestBody request: LoginRequest
+    ): ResponseEntity<CommonResponse<TokenResponse>> =
+        ResponseEntity.ok(CommonResponse(data = authService.login(request, deviceId)))
 
     @PostMapping("/refresh")
-    fun refresh(@Valid @RequestBody request: TokenRefreshRequest): ResponseEntity<CommonResponse<TokenResponse>> =
-        ResponseEntity.ok(CommonResponse(data = authService.refresh(request)))
+    fun refresh(
+        @RequestHeader("X-Device-Id", required = false) deviceId: UUID?,
+        @Valid @RequestBody request: TokenRefreshRequest
+    ): ResponseEntity<CommonResponse<TokenResponse>> =
+        ResponseEntity.ok(CommonResponse(data = authService.refresh(request, deviceId)))
 
     // 액세스 토큰이 없거나 유효하지 않으면 401, 요청한 사용자의 리프레시 토큰만 폐기
     @PostMapping("/logout")

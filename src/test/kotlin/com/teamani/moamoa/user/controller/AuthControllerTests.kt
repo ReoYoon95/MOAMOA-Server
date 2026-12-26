@@ -22,6 +22,7 @@ import org.springframework.http.MediaType
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.post
+import java.util.UUID
 
 // 실제 MVC 설정(요청 검증 + GlobalExceptionHandler)으로 로그인·재발급·로그아웃 응답 형식을 검증
 @WebMvcTest(controllers = [AuthController::class])
@@ -75,6 +76,50 @@ class AuthControllerTests : BehaviorSpec() {
                         status { isUnauthorized() }
                         jsonPath("$.success") { value(false) }
                         jsonPath("$.error.code") { value("UNAUTHORIZED") }
+                    }
+                }
+            }
+        }
+
+        Given("X-Device-Id 헤더가 있는 요청이 주어졌을 때") {
+            val deviceId = UUID.randomUUID()
+            val loginJson = """{ "email": "moa@example.com", "password": "moamoa1234" }"""
+            val refreshJson = """{ "refreshToken": "refresh" }"""
+
+            When("UUID 형식이면") {
+                Then("로그인과 재발급에 기기 ID를 전달한다") {
+                    `when`(authService.login(LoginRequest(email = "moa@example.com", password = "moamoa1234"), deviceId))
+                        .thenReturn(TokenResponse(accessToken = "login-access", refreshToken = "refresh"))
+                    `when`(authService.refresh(TokenRefreshRequest(refreshToken = "refresh"), deviceId))
+                        .thenReturn(TokenResponse(accessToken = "refresh-access", refreshToken = "refresh"))
+
+                    listOf(
+                        Triple("/v1/auth/login", loginJson, "login-access"),
+                        Triple("/v1/auth/refresh", refreshJson, "refresh-access")
+                    ).forEach { (path, requestJson, accessToken) ->
+                        mockMvc.post(path) {
+                            header("X-Device-Id", deviceId)
+                            contentType = MediaType.APPLICATION_JSON
+                            content = requestJson
+                        }.andExpect {
+                            status { isOk() }
+                            jsonPath("$.data.accessToken") { value(accessToken) }
+                        }
+                    }
+                }
+            }
+
+            When("UUID 형식이 아니면") {
+                Then("400 Bad Request와 INPUT_ERROR를 반환한다") {
+                    listOf("/v1/auth/login" to loginJson, "/v1/auth/refresh" to refreshJson).forEach { (path, requestJson) ->
+                        mockMvc.post(path) {
+                            header("X-Device-Id", "not-a-uuid")
+                            contentType = MediaType.APPLICATION_JSON
+                            content = requestJson
+                        }.andExpect {
+                            status { isBadRequest() }
+                            jsonPath("$.error.code") { value("INPUT_ERROR") }
+                        }
                     }
                 }
             }

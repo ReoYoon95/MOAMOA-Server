@@ -33,7 +33,7 @@ class UserService(
 ) {
 
     @Transactional
-    fun signUp(request: UserSignUpRequest): UserSignUpResponse {
+    fun signUp(request: UserSignUpRequest, deviceId: UUID? = null): UserSignUpResponse {
         // 이메일은 대소문자를 구분하지 않도록 소문자로 저장
         val email = requireNotNull(request.email) { "이메일은 필수입니다." }.lowercase()
         validateSignUpEmail(email)
@@ -60,7 +60,7 @@ class UserService(
         }
         val userId = checkNotNull(user.id) { "사용자 식별자가 생성되지 않았습니다." }
 
-        val tokens = tokenService.issueTokens(userId)
+        val tokens = tokenService.issueTokens(userId, deviceId)
 
         return UserSignUpResponse(
             userId = userId,

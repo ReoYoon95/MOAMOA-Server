@@ -10,6 +10,7 @@ import com.teamani.moamoa.user.repository.AppUserRepository
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
+import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.mock
@@ -66,7 +67,7 @@ class AuthServiceTests : BehaviorSpec({
                 }
 
                 exception.errorCode shouldBe ErrorCode.UNAUTHORIZED
-                verify(tokenService, never()).issueTokens(anyLong())
+                verify(tokenService, never()).issueTokens(anyLong(), any())
             }
         }
 
@@ -78,7 +79,7 @@ class AuthServiceTests : BehaviorSpec({
 
                 exception.errorCode shouldBe ErrorCode.UNAUTHORIZED
                 exception.message shouldBe "이메일 또는 비밀번호가 올바르지 않습니다."
-                verify(tokenService, never()).issueTokens(anyLong())
+                verify(tokenService, never()).issueTokens(anyLong(), any())
             }
         }
 
@@ -92,7 +93,7 @@ class AuthServiceTests : BehaviorSpec({
                 }
 
                 exception.errorCode shouldBe ErrorCode.UNAUTHORIZED
-                verify(tokenService, never()).issueTokens(anyLong())
+                verify(tokenService, never()).issueTokens(anyLong(), any())
             }
         }
     }
